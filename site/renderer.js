@@ -121,9 +121,9 @@ function createSunMaps(gl, shader, blur) {
   }
   let previous = '',
     layers = 0;
-  return function update(sun, moving, step) {
+  return function update(sun, customSun, step) {
     const nextLayers = step > 1.1 ? 24 : step > 0.75 ? 48 : 64;
-    const key = [moving, nextLayers, ...sun].join(',');
+    const key = [customSun, nextLayers, ...sun].join(',');
     if (key === previous) return;
     previous = key;
     const width = nextLayers * 3;
@@ -155,7 +155,7 @@ function createSunMaps(gl, shader, blur) {
     const u = shader.uniforms;
     gl.useProgram(shader.program);
     gl.uniform3fv(u.sun, sun);
-    if (moving) {
+    if (customSun) {
       if (!planes.size) {
         allocatePlanes(depth, layers);
         allocatePlanes(filtered, layers / 2);
@@ -321,8 +321,8 @@ export async function createRenderer(canvas, offline = false) {
     const { origin, dusk = 0 } = pose;
     const camera = basis(pose);
     const sun = pose.sun ?? sunlight[dusk];
-    const moving = !!pose.sun;
-    updateLight(sun, moving, step);
+    const customSun = !!pose.sun;
+    updateLight(sun, customSun, step);
     if (reset || dusk !== last?.dusk) last = null;
     if (!last) count = 0;
     const prev = last ?? { origin, camera, split };
@@ -344,7 +344,7 @@ export async function createRenderer(canvas, offline = false) {
     gl.uniform3fv(u.origin, origin);
     gl.uniform3fv(u.previousOrigin, prev.origin);
     gl.uniform3fv(u.sun, sun);
-    gl.uniform1i(u.moving, moving);
+    gl.uniform1i(u.customSun, customSun);
     gl.uniform1f(u.warmth, pose.warmth ?? dusk);
     gl.uniform1f(u.dusk, dusk);
     gl.uniform1f(u.time, time);
@@ -357,7 +357,7 @@ export async function createRenderer(canvas, offline = false) {
       (((count + 0.5) * 0.754877666) % 1) - 0.5,
       (((count + 0.5) * 0.569840296) % 1) - 0.5
     );
-    gl.uniform1f(u.reuse, Math.min(count / (count + 1), still ? 0.96 : moving ? 0.68 : 0.76));
+    gl.uniform1f(u.reuse, Math.min(count / (count + 1), still ? 0.96 : pose.movingSun ? 0.68 : 0.76));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (resolve) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);

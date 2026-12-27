@@ -21,10 +21,13 @@ test('the opening tracks and pans left before cutting to the daylight passage', 
   const start = pathAt(0, aspect);
   const end = pathAt(299 / 60, aspect);
   assert.ok(end.origin[0] < start.origin[0] && end.yaw < start.yaw);
+  assert.deepEqual(start.sun, end.sun);
+  assert.equal(start.movingSun, false);
+  assert.ok(start.sun[1] > 0 && start.sun[1] < sunlight[1][1]);
   for (const pose of [start, end]) {
     assert.equal(pose.dusk, 1);
-    const [x, y] = projectLight(basis(pose), sunlight[pose.dusk], aspect);
-    assert.ok(x > 0.4 && x < 0.5 && y > 0.5 && y < 0.6);
+    const [x, y] = projectLight(basis(pose), pose.sun, aspect);
+    assert.ok(x > 0.4 && x < 0.5 && y > 0.46 && y < 0.5);
   }
   assert.deepEqual(projectLight(basis(end), [0, 0, -1], aspect), [-1, -1]);
   const passage = pathAt(5, aspect);
@@ -46,6 +49,7 @@ test('sunset moves the light while holding the camera still', () => {
     low = pathAt(23.99, 9 / 16);
   assert.deepEqual(high.origin, low.origin);
   assert.deepEqual(basis(high), basis(low));
+  assert.equal(high.movingSun, true);
   assert.ok(high.sun[1] > low.sun[1]);
   assert.ok(high.warmth < low.warmth);
 });

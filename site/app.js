@@ -366,11 +366,12 @@ function animate(now) {
     const pose = currentPose(dt);
     const split = splitPosition();
     updateUI(split);
-    const config = quality === 'high' ? high : quality === 'eco' ? eco : adaptive.current(!!pose.sun);
+    const config =
+      quality === 'high' ? high : quality === 'eco' ? eco : adaptive.current(pose.movingSun);
     resolution(config);
     renderer.draw(pose, { time: t, split, step: config.step, reset, still: stationary });
     reset = false;
-    updateRate(now, running, !!pose.sun);
+    updateRate(now, running, pose.movingSun);
   } else {
     statsStart = frames = 0;
   }

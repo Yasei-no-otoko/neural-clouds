@@ -28,12 +28,12 @@ export function pathAt(t, aspect) {
   const { image } = shot;
   if (image === 'dawn') {
     // Move left as well as panning. Rotation alone cannot uncover the sun.
-    x = mix(6180, 5238, u);
-    y = mix(1480, 1570, u);
-    z = mix(270, 350, u);
-    yaw = mix(11.4, 8.2, u);
-    pitch = 6.75;
-    fov = 51;
+    x = mix(5540, 4376, u);
+    y = mix(1600, 1795, u);
+    z = mix(80, 250, u);
+    yaw = mix(18.37, 16.75, u);
+    pitch = 8.25;
+    fov = 50;
   } else if (image === 'passage') {
     // Follow the opening between the two banks just above the cloud bases.
     x = mix(4150, 4378, u);
@@ -79,16 +79,19 @@ export function pathAt(t, aspect) {
     fov: fov + phone * 15,
     dusk: image === 'dawn' || image === 'crest' ? 1 : 0,
   };
-  if (image === 'dawn') pose.warmth = 0.28;
-  if (image === 'silver') {
-    const elevation = (mix(46, 11, u) * Math.PI) / 180;
-    const azimuth = (mix(-116, -97, u) * Math.PI) / 180;
+  if (image === 'dawn' || image === 'silver') {
+    const dawn = image === 'dawn';
+    // The low morning sun stays fixed. Parallax reveals the disk through
+    // the cloud's left edge and carries the ocean glints into shadow.
+    const elevation = ((dawn ? 7.7 : mix(46, 11, u)) * Math.PI) / 180;
+    const azimuth = ((dawn ? 15.45 : mix(-116, -97, u)) * Math.PI) / 180;
     pose.sun = [
       Math.sin(azimuth) * Math.cos(elevation),
       Math.sin(elevation),
       Math.cos(azimuth) * Math.cos(elevation),
     ];
-    pose.warmth = u ** 2.55;
+    pose.warmth = dawn ? 0.45 : u ** 2.55;
+    pose.movingSun = !dawn;
   }
   return pose;
 }

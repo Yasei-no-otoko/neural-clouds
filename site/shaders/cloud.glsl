@@ -9,7 +9,7 @@ uniform sampler2D noiseMap, history, seaShadow;
 uniform sampler2D traced, moments;
 uniform int reference;
 #endif
-uniform bool moving;
+uniform bool customSun;
 uniform float warmth;
 uniform vec2 resolution, offset;
 uniform vec3 origin, previousOrigin;
@@ -37,7 +37,10 @@ float cirrus(vec3 rd){
     p.x*=1.-2.*dusk;
     p = mat2(.93,.37,-.37,.93)*p*vec2(1.48,4.8);
     float morning=dusk*(1.-warmth);
-    if(morning>0.) p+=morning*vec2(1.6,2.8)*noise(p*.38);
+    if(morning>0.){
+        p=mat2(.64,.77,-.77,.64)*p+vec2(1.32,.8);
+        p+=morning*vec2(1.6,2.8)*noise(p*.38);
+    }
     vec2 wind=vec2(time*.016,0.);
     p+=vec2(1.12,1.47)*noise(.68*p+wind)+.38*noise(1.43*p);
     float f = noise(p);
@@ -96,11 +99,22 @@ vec3 water(vec3 rd,float mu,vec3 air,float seaDist){
     base=mix(base, vec3(.295,.4,.472),dusk*.65);
     base*=.675+.4*light+.61*(n-.5);
     base+=vec3(.012,.022,.057)*(1.-light)*(1.-warmth);
+    // The sun's reflection spreads vertically on the projected wave field.
+    float crossSun=dot(rd.xz,vec2(sun.z,-sun.x));
+    if(dusk>0. && warmth<1.){
+        // The low sun glints on a narrow band of wave crests. The cloud
+        // shadow map cuts off this reflection as the camera moves left.
+        float path=exp(-sq(crossSun)/(.006+.016*slope)-1.85*sq(slope-sun.y));
+        float sparkle=smoothstep(.373,.698,n);
+        float flux=light*path*(.179+1.89*sparkle);
+        vec3 sunlit=vec3(1.47,.868,.316);
+        base+=sunlit*flux;
+        base+=vec3(.091,.105,.126)*smoothstep(.458,.68,n);
+        return aerial(base,air,seaDist,rd.y);
+    }
     vec3 refl=reflect(rd,vec3(0.,1.,0.));
     float glint=clamp(dot(refl,sun),0.,1.);
     float rough=exp(-max(0.,1.-glint)*47.);
-    // The sun's reflection spreads vertically on the projected wave field.
-    float crossSun=dot(rd.xz,vec2(sun.z,-sun.x));
     float across=exp(-sq(crossSun)/(.011+.042*slope));
     float lobe=across*exp(-sq(refl.y-sun.y)*3.3);
     float flecks=smoothstep(.56-.15*lobe,.79-.18*lobe,n);
@@ -116,7 +130,7 @@ float density(vec3 p){
 }
 float sunDepth(vec3 p,float seed){
     vec3 q=(p+sun*420.)/size;
-    float tail=moving ? textureLod(sunVolume,q.xzy,0.).r : textureLod(probes,q,0.).g;
+    float tail=customSun ? textureLod(sunVolume,q.xzy,0.).r : textureLod(probes,q,0.).g;
     float tau=36.*tail*tail;
     // Five stratified taps. The shortest interval is nearest the scatterer.
     for(int i=0;i<5;i++){
@@ -142,12 +156,12 @@ void main(){
     float hg2=.9*hg(mu,.78)+.1*hg(mu,-.24);
     float angle=sqrt(.5*(1.-mu));
     float glow=pow(max(mu,0.),12.);
-    // The opening shares the low sun volume with the final shot, in cooler air.
+    // At dawn the lower sun uses its own shadow volume.
     float morning=dusk*(1.-warmth);
     float seaDist=origin.y/max(-rd.y,1e-6);
     vec3 air=mix(vec3(.742,.837,.916),vec3(.824,.79,.736),dusk)
             +vec3(.147,.099,.059)*glow;
-    if(moving) air=mix(air,vec3(.973,.809,.612),warmth);
+    if(customSun) air=mix(air,vec3(.973,.809,.612),warmth);
     float slope=abs(rd.y)<1e-6?1e-6:rd.y;
     vec2 slab=(vec2(344.,4040.)-origin.y)/slope;
     float end=min(min(horizon,seaDist),max(slab.x,slab.y));
@@ -159,10 +173,14 @@ void main(){
     vec3 sunColor=mix(vec3(1.,.831,.607),vec3(1.,.742,.487),dusk);
     vec3 diffuse=mix(vec3(1.05,.899,.717),vec3(1.04,.778,.58),dusk);
     vec3 skylight=mix(vec3(.8,.88,1.08),vec3(.935,.91,.936),dusk);
-    if(moving){
+    if(customSun){
         sunColor*=mix(vec3(1.),vec3(1.42,.82,.36),warmth);
         diffuse*=mix(vec3(1.),vec3(1.44,.89,.44),warmth);
         skylight*=mix(vec3(1.),vec3(1.09,.995,.96),warmth);
+    }
+    if(morning>0.){
+        sunColor*=vec3(1.45,1.05,.76);
+        diffuse*=vec3(1.04,.96,.85);
     }
     vec3 ambient=mix(vec3(.0013,.006,.039),vec3(.026,.037,.058),dusk);
     vec3 scatteredSun=diffuse*.53;
@@ -196,7 +214,7 @@ void main(){
 #endif
         if(uv.x>=split){
             a=textureLod(probes,p/size,0.);
-            if(moving) a.ba=textureLod(sunBlur,(p/size).xzy,0.).rg;
+            if(customSun) a.ba=textureLod(sunBlur,(p/size).xzy,0.).rg;
             vec4 f0=vec4(1./(1.+tau),a.b,a.a,sat((a.r-.59)*4.));
             vec4 f1=vec4(rho,p.y/size.y,angle,sun.y);
             vec4 shapeInfo=textureLod(shape,p/size,0.);
@@ -238,7 +256,7 @@ void main(){
     float highlight=smoothstep(.49,.91,clouds.r);
     clouds+=mix(vec3(-.016,-.005,.019),vec3(.027,.022,.013),highlight)*(1.-dusk);
     clouds+=mix(vec3(-.01,-.005,.018),vec3(.026,.021,.018),highlight)*dusk;
-    if(moving)clouds+=vec3(.049,.009,-.055)*warmth*(.24+.76*highlight);
+    if(customSun)clouds+=vec3(.049,.009,-.055)*warmth*(.24+.76*highlight);
     // Use blue skylight near the bank and converge to the horizon airlight
     // at distance. This illumination is shared by both sides of the wipe.
     float nearSky = (1.-warmth)*(1.-smoothstep(2000.,13500.,cloudDist));
@@ -249,17 +267,25 @@ void main(){
     clouds=mix(clouds,background,smoothstep(18000.,horizon,cloudDist));
     vec3 rgb=mix(clouds,min(background,vec3(2.)),T);
     rgb+=vec3(1.,.817,.612)*pow(max(0.,mu),65.)*(.053+dusk*.083)*mix(1.,T,morning);
-    rgb+=morning*vec3(.196,.137,.072)*smoothstep(.7,1.,clouds.r)*alpha;
+
     float sunSpot=1.-smoothstep(.000028,.000054,2.-2.*mu);
+    if(morning>0.){
+        rgb+=vec3(.29,.176,.061)*smoothstep(.67,1.04,clouds.r)*alpha;
+        rgb-=vec3(.035,.018,.025)*alpha*(1.-highlight);
+    }
     // Leave headroom for the halo. The sun disk and the bright crests
     // should still stand out from the sky after the bloom pass.
-    vec3 shoulder=mix(vec3(.951,.899,.83),vec3(.84,.789,.722)+.1*pow(max(0.,mu),128.),T);
+    vec3 peak=mix(vec3(.951,.899,.83),vec3(.997,.877,.726),morning);
+    vec3 shoulder=mix(peak,vec3(.84,.789,.722)+.1*pow(max(0.,mu),128.),T);
+    // Retain bright reflections when looking down through a gap in the clouds.
+    if(morning>0. && rd.y<0.) shoulder+=T*vec3(.24,.23,.154);
     vec3 highlights=max(vec3(0.),rgb-shoulder);
     rgb+=dusk*(1.-sunSpot)*(.048*(1.-exp(-highlights/.048))-highlights);
     // Keep a separate bright-pass mask for light spreading across the
     // silhouette. History uses the same reprojection as the displayed color.
     float luminous=smoothstep(.81,1.13,dot(rgb,vec3(.32,.55,.13)));
     luminous+=smoothstep(1.8,7.,sum.r)*.55;
+    luminous+=morning*2.38*alpha*smoothstep(.81,1.04,clouds.r);
     // Only unoccluded sky can contribute to the glare around the disk.
     luminous+=morning*T*pow(max(mu,0.),145.)*2.9;
     rgb=min(rgb,vec3(1.35));
