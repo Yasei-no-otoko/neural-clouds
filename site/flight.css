@@ -672,8 +672,11 @@ legend {
     box-shadow: none;
   }
 }
-@media (pointer: coarse) {
-  #guide {
-    display: none;
+.touch-guide {
+  display: none;
+}
+@media (any-pointer: coarse) {
+  .touch-guide {
+    display: block;
   }
 }

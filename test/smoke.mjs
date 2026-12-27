@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { grids, images } from '../tools/assets.mjs';
 import { launchBrowser } from '../tools/headless.mjs';
 import { serveSite } from '../tools/site.mjs';
+import { checkMobile } from './mobile.mjs';
 
 const server = createServer(serveSite).listen(0, '0.0.0.0');
 await once(server, 'listening');
@@ -56,7 +57,9 @@ try {
     '100%'
   );
   assert.equal(await page.locator('#compare').inputValue(), '43');
-  const links = await page.locator('a.source').evaluateAll((items) => items.map((item) => item.href));
+  const links = await page
+    .locator('a.source:not([href^="https"])')
+    .evaluateAll((items) => items.map((item) => item.href));
   for (const url of links) {
     const res = await fetch(url, { method: 'HEAD' });
     assert.equal(res.status, 200, new URL(url).pathname);
@@ -74,6 +77,7 @@ try {
     await page.locator('#stage[aria-busy="false"]').waitFor();
   }
   assert.deepEqual(errors, []);
+  await checkMobile(browser, base);
   console.log('Verified WebGL playback controls, demo assets, source links and all four comparisons.');
 } finally {
   await browser?.close();

@@ -1,5 +1,6 @@
 import { adaptiveQuality, high, eco } from './quality.js';
 import { createRenderer } from './renderer.js';
+import { contactFrame, translateCamera } from './gestures.js';
 import { shots, duration, pathAt, shotAt, divider, clamp } from './flight.js';
 
 const $ = (id) => document.getElementById(id);
@@ -68,6 +69,7 @@ function refresh() {
   stillFrames = 0;
 }
 function center() {
+  cancelGesture();
   freeYaw = freePitch = zoom = 0;
   move = [0, 0, 0];
   $('recenter').hidden = true;
@@ -248,37 +250,68 @@ window.addEventListener('keydown', (e) => {
   }
 });
 window.onkeyup = (e) => keys.delete(e.key.toLowerCase());
+const contacts = new Map();
+let gesture;
+function rebaseGesture() {
+  const start = contactFrame(contacts);
+  gesture = start && { start, yaw: freeYaw, pitch: freePitch, move: [...move], pose: currentPose(0) };
+}
+function cancelGesture() {
+  contacts.clear();
+  gesture = null;
+  dragging = false;
+}
 window.onblur = () => {
   keys.clear();
-  dragging = seeking = false;
+  seeking = false;
+  cancelGesture();
 };
-let pointer;
 canvas.onpointerdown = (e) => {
   if (document.body.classList.contains('clean')) {
     visible();
     return;
   }
-  if (!e.isPrimary) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
   canvas.setPointerCapture(e.pointerId);
-  pointer = { x: e.clientX, y: e.clientY, yaw: freeYaw, pitch: freePitch };
+  contacts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  rebaseGesture();
 };
 canvas.onpointermove = (e) => {
-  if (!canvas.hasPointerCapture(e.pointerId) || !pointer) return;
-  const dx = e.clientX - pointer.x,
-    dy = e.clientY - pointer.y;
-  if (Math.abs(dx) + Math.abs(dy) < 3 && !dragging) return;
-  if (!dragging) play(false);
-  dragging = true;
-  $('recenter').hidden = false;
-  const scale = (60 + zoom) / innerHeight;
-  freeYaw = pointer.yaw - dx * scale;
-  freePitch = clamp(pointer.pitch + dy * scale, -90, 90);
+  if (!contacts.has(e.pointerId)) return;
+  contacts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (!gesture) return;
+  const { start, pose } = gesture;
+  const now = contactFrame(contacts);
+  const dx = now.x - start.x,
+    dy = now.y - start.y;
+  if (!dragging) {
+    if (Math.hypot(dx, dy, now.span - start.span) < 3) return;
+    play(false);
+    dragging = true;
+    $('recenter').hidden = false;
+  }
+  if (contacts.size === 1) {
+    const scale = (60 + zoom) / canvas.clientHeight;
+    freeYaw = gesture.yaw - dx * scale;
+    freePitch = clamp(gesture.pitch + dy * scale, -90, 90);
+  } else {
+    const delta = translateCamera(pose, start, now, canvas.clientHeight);
+    move = gesture.move.map((value, i) => value + delta[i]);
+    const altitude = pose.origin[1] - gesture.move[1];
+    move[1] = clamp(move[1], 40 - altitude, 6200 - altitude);
+  }
   refresh();
 };
-canvas.onlostpointercapture = () => {
-  dragging = false;
-  pointer = null;
-};
+function liftPointer(e) {
+  if (!contacts.delete(e.pointerId)) return;
+  // Continue with the remaining finger, even when the primary one lifted.
+  if (contacts.size) rebaseGesture();
+  else cancelGesture();
+}
+for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'])
+  canvas.addEventListener(name, liftPointer);
+// Keep Safari's page zoom from competing with two fingers on the canvas.
+canvas.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
 canvas.addEventListener(
   'wheel',
   (e) => {
@@ -378,10 +411,12 @@ function animate(now) {
   requestAnimationFrame(animate);
 }
 window.addEventListener('resize', () => {
+  if (contacts.size) rebaseGesture();
   reset = true;
   refresh();
 });
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) cancelGesture();
   lastStamp = statsStart = frames = 0;
   refresh();
 });

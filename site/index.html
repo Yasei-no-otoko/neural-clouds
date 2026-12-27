@@ -32,7 +32,7 @@
   </svg>
 
   <main id="stage">
-    <canvas id="flight" aria-label="Interactive 3D flight through clouds. Drag to look around. Use W A S D to fly and Q E to descend and climb."></canvas>
+    <canvas id="flight" aria-label="Interactive 3D flight through clouds. Drag to look around. Drag with two fingers to pan. Spread or pinch to fly forward or backward. Use W A S D to fly and Q E to descend and climb."></canvas>
     <div id="wipe" hidden>
       <div class="split-labels" aria-hidden="true">
         <span>First bounce</span><span>Neural scatter</span>
@@ -85,7 +85,8 @@
       </div>
     </fieldset>
     <div id="guide">
-      <p>Drag to look around. Use the wheel to zoom.</p>
+      <p class="keyboard">Drag to look around. Use the wheel to zoom.</p>
+      <p class="touch-guide">Drag with one finger to look around. Drag with two to pan. Spread to fly forward or pinch to fly backward.</p>
       <p class="keyboard"><b>WASD</b> Fly &nbsp; <b>Q E</b> Altitude &nbsp; <b>H</b> Hide controls</p>
     </div>
     <a class="study" href="compare/">Compare with a path trace ↗</a>
