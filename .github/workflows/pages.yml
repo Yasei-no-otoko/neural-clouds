@@ -1,0 +1,48 @@
+name: Publish the flight
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm test
+      - name: Get the matching runtime grids and images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.0.0 --repo "$GITHUB_REPOSITORY" --pattern neural-clouds-assets.zip
+          echo '71e68c33b73967114b491f206474a4dbcbafdca664561449b81a7ec135cdeefe  neural-clouds-assets.zip' | sha256sum -c -
+          unzip -q neural-clouds-assets.zip -d data
+      - id: build
+        run: |
+          directory=$(node tools/pages.mjs)
+          echo "directory=$directory" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ steps.build.outputs.directory }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

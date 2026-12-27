@@ -51,6 +51,8 @@ export function byteRange(header, size) {
 export function serveSite(req, res) {
   try {
     let path = req.url.split('?')[0];
+    const archive = path.startsWith('/volumes/') && path.endsWith('.bin.gz');
+    if (archive) path = path.slice(0, -3);
     if (path === '/process' || path === '/compare')
       return res.writeHead(301, { Location: path + '/' + req.url.slice(path.length) }).end();
     if (path.endsWith('/')) path += 'index.html';
@@ -60,15 +62,16 @@ export function serveSite(req, res) {
     const file = locate(path);
     if (!file) throw Error();
     const gzip =
-      ext === '.bin' &&
-      /\bgzip\b(?!\s*;\s*q=0(?:\.0*)?\s*(?:,|$))/i.test(req.headers['accept-encoding'] || '');
+      archive ||
+      (ext === '.bin' &&
+        /\bgzip\b(?!\s*;\s*q=0(?:\.0*)?\s*(?:,|$))/i.test(req.headers['accept-encoding'] || ''));
     const compressed = new URL(file.href + '.gz');
     const useSidecar =
       gzip && existsSync(compressed) && statSync(compressed).mtimeMs >= statSync(file).mtimeMs;
     const source = useSidecar ? compressed : file;
     const { size, mtimeMs } = statSync(source);
     const tag = '"' + size + '-' + mtimeMs + (gzip ? '-gz' : '') + '"';
-    res.setHeader('Content-Type', types[ext]);
+    res.setHeader('Content-Type', archive ? 'application/gzip' : types[ext]);
     res.setHeader('Cache-Control', 'no-cache');
     if (ext === '.bin') res.setHeader('Vary', 'Accept-Encoding');
     res.setHeader('ETag', tag);
@@ -83,7 +86,7 @@ export function serveSite(req, res) {
         res.setHeader('Content-Range', 'bytes ' + range.start + '-' + range.end + '/' + size);
       }
     }
-    if (gzip) res.setHeader('Content-Encoding', 'gzip');
+    if (gzip && !archive) res.setHeader('Content-Encoding', 'gzip');
     const encode = gzip && !useSidecar;
     if (!encode) res.setHeader('Content-Length', range ? range.end - range.start + 1 : size);
     if (req.method === 'HEAD') return res.end();

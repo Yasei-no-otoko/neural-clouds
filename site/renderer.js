@@ -69,7 +69,15 @@ async function fetchChecked(url) {
 }
 
 async function volume(gl, file, unit, w, h, d, rgba = false, repeatY = false) {
-  const data = new Uint8Array(await (await fetchChecked('./volumes/' + file + '.bin')).arrayBuffer());
+  // Static hosts can serve precompressed grids without content negotiation.
+  // Older browsers still have the plain binary files to fall back on.
+  const packed = typeof DecompressionStream === 'function';
+  const response = await fetchChecked('./volumes/' + file + (packed ? '.bin.gz' : '.bin'));
+  const decoded =
+    packed && !response.headers.get('Content-Encoding')
+      ? new Response(response.body.pipeThrough(new DecompressionStream('gzip')))
+      : response;
+  const data = new Uint8Array(await decoded.arrayBuffer());
   if (data.length !== w * h * d * (rgba ? 4 : 1)) throw new Error('Incomplete volume ' + file);
   const texture = setupTexture(
     gl,

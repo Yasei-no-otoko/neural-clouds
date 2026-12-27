@@ -1,5 +1,7 @@
 # Neural Clouds
 
+**[Fly through the clouds](https://kylemcdonald.github.io/neural-clouds/)** · [How it works](https://kylemcdonald.github.io/neural-clouds/process/) · [Compare with path tracing](https://kylemcdonald.github.io/neural-clouds/compare/)
+
 Fly through cumulus clouds in WebGL 2 and see how a **194-parameter neural
 network** lights the shadows. The shader computes the first bounce of sunlight
 directly. The network estimates the light scattered by subsequent bounces at
@@ -52,6 +54,12 @@ CUDA, Python and npm packages are optional for playback.
 | `/process/#edges` | Slide between the earlier and revised cloud silhouettes under identical lighting |
 | `/compare/` | Compare four matched views against offline path traces and inspect the error maps |
 
+On a touchscreen, drag with **one finger** to look around and **two fingers**
+to pan. Spread two fingers to fly forward or pinch them together to fly
+backward. The camera moves through the volume at a fixed field of view.
+Touching and dragging pauses the flight. Tap **Reset view** to return to the
+camera path and **Play** to resume.
+
 Scrub the timeline or click the shot name to jump. Drag to look around, scroll
 to zoom and use **WASD** to fly. **Q** and **E** move down and up. **Space**
 toggles playback, **C** compares lighting, **R** resets the camera, **H** hides
@@ -103,11 +111,16 @@ four offline source listings as plain text. The lists live in
 
 - `npm test` runs the unit tests with Node alone.
 - `npm run smoke` uses Playwright and the runtime assets to check the live flight,
-  article links, images and all four comparisons.
+  touch gestures, article links, images and all four comparisons.
 - `npm run release` packages the tracked project files and runtime assets into
   both ZIPs in `data/exports/`. Run it in a Git checkout with `zip`, `unzip` and
   ExifTool installed. It checks volume sizes, removes location metadata from
-  staged images and tests the archives. The movie is a separate download.
+  staged images and tests the archives. Both bundles exclude video exports.
+- `npm run pages` stages the static site in a new directory under `data/` and
+  prints its path. Run this in a Git checkout with the runtime assets installed.
+  The [Pages workflow](.github/workflows/pages.yml) deploys this directory when
+  a release is published or the workflow runs manually. When replacing the
+  grids, update the asset release tag and SHA-256 checksum in the workflow.
 
 ## Credits and license
 
