@@ -57,11 +57,11 @@ export function pathAt(t, aspect) {
     pitch = 2 + 2.6 * phone;
     fov = 47 + 10 * phone;
   } else {
-    x = 6160 - 408 * u;
-    y = 2490 + 1170 * u;
-    z = 3590 + 438 * u;
+    x = 6440 - 87 * u;
+    y = 2910 + 1090 * u;
+    z = 3590 + 405 * u;
     yaw = 9;
-    pitch = 14 - 9 * u;
+    pitch = 19 - 14 * u;
     fov = 55;
   }
   const pose = { origin: [x, y, z], yaw, pitch, fov: fov + phone * 15, dusk: i === 4 ? 1 : 0 };

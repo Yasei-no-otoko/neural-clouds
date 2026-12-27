@@ -30,13 +30,14 @@ float noise(vec2 p){return textureLod(noiseMap,(p+.5)/256.,0.).r;}
 // Strands of thin ice above the cumulus layer, projected on a high sky dome.
 float cirrus(vec3 rd){
     vec2 p = rd.xz/(.12+max(0.,rd.y));
+    p.x*=1.-2.*dusk;
     p = mat2(.93,.37,-.37,.93)*p*vec2(1.48,4.8);
     vec2 wind=vec2(time*.016,0.);
     p+=vec2(1.12,1.47)*noise(.68*p+wind)+.38*noise(1.43*p);
     float f = noise(p);
     p.x*=.62;
     f+=.47*noise(p*3.15+wind)+.26*noise(p*7.8)+.15*noise(p*16.)+.085*noise(p*32.);
-    return smoothstep(1.038,1.75,f)*smoothstep(.012,.24,rd.y);
+    return smoothstep(1.038-.224*dusk,1.75-.212*dusk,f)*smoothstep(.012,.24,rd.y);
 }
 vec3 sky(vec3 rd,float mu,vec3 air){
     float y=max(rd.y,0.);
@@ -45,7 +46,7 @@ vec3 sky(vec3 rd,float mu,vec3 air){
     vec3 blue=mix(middle,top,smoothstep(.06,.9,y));
     blue=mix(air,blue,1.-exp(-y*6.7));
     float haze=pow(max(mu,0.),6.);
-    blue+=vec3(.051,.033,.024)*haze;
+    blue+=vec3(.051,.033,.024)*haze+vec3(.19,.122,.06)*dusk*pow(max(mu,0.),15.);
     float wisps=cirrus(rd);
     blue=mix(blue,mix(vec3(.985,.973,.943),vec3(1.,.867,.755),warmth),wisps*(.57+.4*haze));
     float d2=max(0.,2.-2.*mu);
@@ -137,7 +138,7 @@ void main(){
     vec3 sum=vec3(0.);
     vec3 sunColor=mix(vec3(1.,.831,.607),vec3(1.,.742,.487),dusk);
     vec3 diffuse=mix(vec3(1.05,.899,.717),vec3(1.04,.778,.58),dusk);
-    vec3 skylight=mix(vec3(.8,.88,1.08),vec3(.85,.86,.958),dusk);
+    vec3 skylight=mix(vec3(.8,.88,1.08),vec3(.935,.91,.936),dusk);
     if(moving){
         sunColor*=mix(vec3(1.),vec3(1.42,.82,.36),warmth);
         diffuse*=mix(vec3(1.),vec3(1.44,.89,.44),warmth);
@@ -157,24 +158,30 @@ void main(){
         t+=stepSize;
         float rho=density(p);
         if(rho<=.0004) continue;
-        a=textureLod(probes,p/size,0.);
         float tau=sunDepth(p,lightSeed);
         float direct=hg2*exp(-tau);
-        vec2 bounce=vec2(0.);
+        vec3 ambient=mix(vec3(.005,.017,.058),vec3(.026,.037,.058),dusk);
+        vec3 source=ambient+sunColor*direct*.48;
 #ifdef NEURAL
         if(uv.x>=split){
+            a=textureLod(probes,p/size,0.);
             if(moving) a.ba=textureLod(sunBlur,(p/size).xzy,0.).rg;
             vec4 f0=vec4(1./(1.+tau),a.b,a.a,sat((a.r-.59)*4.));
             vec4 f1=vec4(rho,p.y/size.y,angle,sun.y);
-            bounce=indirect(f0,f1);
+            vec2 bounce=indirect(f0,f1);
+            float sunFill=.46+.115*smoothstep(.04,.65,a.a);
+            float skyFill=.94;
+            // Resolve sky-facing tufts smaller than the visibility grid.
+            // This adjustment applies only to the diffuse sky prediction.
+            if(stepScale<.75 || dusk>.5){
+                float cover=.52*density(p+vec3(0.,31.,0.))
+                           +.31*density(p+vec3(0.,80.,0.))
+                           +.17*density(p+vec3(0.,164.,0.));
+                skyFill*=1.+mix(.52,1.,dusk)*(.18-.5*cover);
+            }
+            source+=diffuse*bounce.x*sunFill+skylight*bounce.y*skyFill;
         }
 #endif
-        vec3 ambient=mix(vec3(.005,.017,.058),vec3(.026,.037,.058),dusk);
-        vec3 source=ambient+sunColor*direct*.48;
-        // Sunlight heats the broad folds. Diffuse incident light still
-        // reaches sheltered regions that have no direct sun.
-        float sunFill=.46+.115*smoothstep(.04,.65,a.a);
-        source+=diffuse*bounce.x*sunFill+skylight*bounce.y*.94;
         float opacity=1.-exp(-rho*stepSize*extinction);
         float w=T*opacity;
         sum+=source*w;
@@ -193,9 +200,13 @@ void main(){
     clouds=mix(clouds,fog,1.-exp(-cloudDist*(.000045+.000057*smoothstep(2000.,16000.,cloudDist))));
     if(moving)clouds+=vec3(.049,.009,-.055)*warmth*(.24+.76*highlight);
     vec3 rgb=mix(clouds,min(background,vec3(2.)),T);
-    rgb+=vec3(1.,.817,.612)*pow(max(0.,mu),65.)*(.053+dusk*.043);
+    rgb+=vec3(1.,.817,.612)*pow(max(0.,mu),65.)*(.053+dusk*.083);
     float sunSpot=1.-smoothstep(.000028,.000054,2.-2.*mu);
-    rgb=mix(rgb,min(rgb,vec3(.992,.946,.876)),dusk*glow*(1.-sunSpot));
+    // Leave headroom for the halo. The sun disk and the bright crests
+    // should still stand out from the sky after the bloom pass.
+    vec3 shoulder=mix(vec3(.951,.899,.83),vec3(.84,.789,.722)+.1*pow(max(0.,mu),128.),T);
+    vec3 highlights=max(vec3(0.),rgb-shoulder);
+    rgb+=dusk*(1.-sunSpot)*(.048*(1.-exp(-highlights/.048))-highlights);
     // Keep a separate bright-pass mask for light spreading across the
     // silhouette. History uses the same reprojection as the displayed color.
     float luminous=smoothstep(.81,1.13,dot(rgb,vec3(.32,.55,.13)));
