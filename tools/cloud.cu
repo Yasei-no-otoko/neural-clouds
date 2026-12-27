@@ -1,0 +1,285 @@
+// Offline baker. Positions in metres, Y up. X and Z tile every 12,288 m.
+#include <cuda_runtime.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+using std::vector;
+using std::string;
+#define CUDA(call) do { cudaError_t status = call; if (status != cudaSuccess) { \
+    fprintf(stderr,"%s:%d %s\n",__FILE__,__LINE__,cudaGetErrorString(status)); exit(1); } } while (0)
+#define D __device__ __forceinline__
+using V = float3;
+D V v(float x,float y,float z){return make_float3(x,y,z);}
+D V operator+(V a,V b){return v(a.x+b.x,a.y+b.y,a.z+b.z);}
+D V operator-(V a,V b){return v(a.x-b.x,a.y-b.y,a.z-b.z);}
+D V operator*(V a,float s){return v(a.x*s,a.y*s,a.z*s);}
+D float dot(V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;}
+D V unit(V a){return a*rsqrtf(dot(a,a));}
+D V cross(V a,V b){return v(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);}
+D float lerp(float a,float b,float u){return (b-a)*u+a;}
+D float fade(float t){return t*t*(3.f-2.f*t);}
+D float smooth(float a,float b,float t){return fade(__saturatef((t-a)/(b-a)));}
+D unsigned hash(unsigned a){
+    a ^= a >> 16; a *= 0x7feb352du; a ^= a >> 15; a *= 0x846ca68bu;
+    return a ^ (a >> 16);
+}
+D float random(unsigned& state){
+    state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+    return float(state>>8)*0x1p-24f;
+}
+D unsigned seed(int x,int y,int z,int n){
+    return hash(((x+n*100)%n) + 1301u*((y+n*100)%n) + 312733u*((z+n*100)%n)+4118497u);
+}
+D float noise(V p,int n=256){
+    V q=p*float(n);
+    int x=floorf(q.x),y=floorf(q.y),z=floorf(q.z);
+    float t[4];
+    for(int i=0;i<4;++i){
+        int b=y+(i&1),c=z+(i>>1);
+        t[i]=lerp(float(seed(x,b,c,n)), float(seed(x+1,b,c,n)),fade(q.x-x));
+    }
+    return lerp(lerp(t[0],t[1],fade(q.y-y)),lerp(t[2],t[3],fade(q.y-y)),fade(q.z-z))*0x1p-31f-1.f;
+}
+D float worley(V p,int n){
+    V q=p*float(n);
+    int x=floorf(q.x),y=floorf(q.y),z=floorf(q.z);
+    float d=2;
+    for(int i=x-1;i<=x+1;i++)
+    for(int j=y-1;j<=y+1;j++)
+    for(int k=z-1;k<=z+1;k++){
+        unsigned s=seed(i,j,k,n);
+        V r=v(i+(s&1023)*.0009765625f,j+((s>>10)&1023)*.0009765625f,k+((s>>20)&1023)*.0009765625f)-q;
+        d=fminf(dot(r,r),d);
+    }
+    return sqrtf(d);
+}
+constexpr int X=384,Y=128,Z=384,N=X*Y*Z,F=96;
+constexpr float L=12288.f,H=4096.f, extinction=.030f;
+struct Puff{V c,r;};
+D float wrap(float a){return a-L*roundf(a/L);}
+D V position(int i){
+    return v((i%X+.5f)*32,((i/X)%Y+.5f)*32,(i/(X*Y)+.5f)*32);
+}
+D V turbulence(V p,int scale){
+    return v(noise(p,scale),noise(p+v(.38,.47,.37),scale),noise(p+v(.55,.24,.81),scale));
+}
+__global__ void density(unsigned char* out,Puff *puffs,int count){
+    int i=blockIdx.x*blockDim.x+threadIdx.x;
+    V p=position(i), t=p*(1/L);
+    out[i]=0;
+    if(p.y<395 || p.y>3980) return;
+    V q=p+turbulence(t,21)*200+turbulence(t,45)*90+turbulence(t,96)*38;
+    float d=-2000;
+    for(int j=0;j<count;j++){
+        Puff a=puffs[j];
+        float h=q.y-a.c.y;
+        if(fabsf(h)>a.r.y+410)continue;
+        V s=v(wrap(q.x-a.c.x),h*a.r.x/a.r.y,wrap(q.z-a.c.z)*a.r.x/a.r.z);
+        float b=a.r.x-sqrtf(dot(s,s));
+        float blend=fmaxf(0.f,1-fabsf(d-b)/80);
+        d=fmaxf(d,b)+20*blend*blend;
+    }
+    if(d<-420) return;
+    V w=t+turbulence(t,63)*.005f+turbulence(t,128)*.002f;
+    d+= (0.48f-worley(w,28))*395 + (0.50f-worley(w,62))*200
+        +(0.49f-worley(w,132))*101 + (0.50f-worley(t,250))*56;
+    d+=85*noise(t,26)+48*noise(t,58)+26*noise(t,127)+13*noise(t,282);
+    d=fminf(d,p.y-524.f+110*noise(t,19)+65*noise(t,55)+25*noise(t,147));
+    d=fminf(d,3870.f-p.y+80*noise(t,38));
+    float rho=smooth(-82,110,d)*(.82f+.15f*noise(t,49)+.12f*noise(t,13));
+    out[i]=__saturatef(rho)*255+.5f;
+}
+__global__ void detail(unsigned char* out){
+    int i=blockIdx.x*blockDim.x+threadIdx.x;
+    V t=v(i%F+.5f,(i/F)%F+.5f,i/(F*F)+.5f)*(1.f/F);
+    V w=t+turbulence(t,7)*.043f+turbulence(t,16)*.023f;
+    float s=.55f+(worley(w,6)-.52f)*.79f+(worley(w,13)-.52f)*.52f
+         +(worley(t,27)-.52f)*.32f+.17f*noise(w,9)+.1f*noise(t,37);
+    out[i]=__saturatef(s)*255+.5f;
+}
+struct Scene{
+    cudaTextureObject_t field,fine,tau,aux;
+    V sun;
+    D float rho(V p){
+        float d=tex3D<float>(field,p.x/L,p.y/H,p.z/L);
+        if(d<=.0001f)return 0;
+        float r=tex3D<float>(fine,p.x/600,p.y/600,p.z/600);
+        return __saturatef(1.24f*d-.37f*r);
+    }
+    D float depth(V p){
+        return tex3D<float>(tau,p.x/L,p.y/H,p.z/L);
+    }
+    D float4 probe(V p){
+        return tex3D<float4>(aux,p.x/L,p.y/H,p.z/L);
+    }
+};
+__global__ void bakeDepth(Scene scene,float *tau){
+    int i=blockIdx.x*blockDim.x+threadIdx.x;
+    V p=position(i);
+    float sum=0;
+    for(float t=8;p.y+t*scene.sun.y<H;t+=16)
+        sum+=scene.rho(p+scene.sun*t);
+    tau[i]=sum*extinction*16;
+}
+// The solid-angle factor 1/(4 pi) is included in the light intensity.
+D float hg(float mu,float g){
+    float d=1+g*g-2*g*mu;
+    return (1-g*g)*rsqrtf(d)/d;
+}
+D float phase(float mu){return .9f*hg(mu,.78f)+.1f*hg(mu,-.24f);}
+D V turn(V axis,float mu,float phi){
+    V u=unit(cross(axis,fabsf(axis.y)<.9f?v(0,1,0):v(0,0,1)));
+    return axis*mu+(u*cosf(phi)+cross(axis,u)*sinf(phi))*sqrtf(fmaxf(0,1-mu*mu));
+}
+D V scatter(V ray,unsigned& seed){
+    float g=random(seed)<.9f?.78f:-.24f;
+    float s=(1-g*g)/(1-g+2*g*random(seed));
+    float mu=(1+g*g-s*s)/(2*g);
+    return turn(ray,mu,6.2831853f*random(seed));
+}
+constexpr int paths=64, count=148000;
+struct Sample{V p,ray;};
+__global__ void points(Scene s,Sample *samples,float *x,int light){
+    int i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=count)return;
+    unsigned rng=hash(i+1043+light*count)|1;
+    V p;
+    float rho;
+    do {
+        float a=random(rng),b=random(rng),c=random(rng);
+        p=v(a*L,b*H,c*L);
+        rho=s.rho(p);
+        // Favor the visible boundary but include optically thick interiors.
+    } while(rho<.012f || (rho>.59f && random(rng)<.76f));
+    float m=random(rng);
+    float mu=(i%3==0)?1-m*m:2*m-1;
+    V ray=turn(s.sun,mu,random(rng)*6.2831853f);
+    samples[i]={p,ray};
+    float4 a=s.probe(p);
+    float tail=s.probe(p+s.sun*420).y;
+    float tau=tail*tail*36;
+    for(int k=0;k<5;k++){
+        float t0=420*k*k/25.f,t1=420*(k+1)*(k+1)/25.f;
+        tau+=s.rho(p+s.sun*lerp(t0,t1,random(rng)))*(t1-t0)*extinction;
+    }
+    float *f=x+i*9;
+    f[0]=1/(1+tau);
+    f[1]=a.z; f[2]=a.w; f[3]=__saturatef((a.x-.59f)*4.f);
+    f[4]=rho; f[5]=p.y/H; f[6]=sqrtf(fmaxf(0,1-mu)*.5f); f[7]=s.sun.y;
+}
+D float path(Scene s,Sample sample,unsigned rng){
+    // Backwards random walk. Skip next-event estimation at the starting
+    // vertex: that is precisely the direct term evaluated in the browser.
+    V p=sample.p, ray=scatter(sample.ray,rng);
+    float intensity=0, weight=1;
+    for(int bounce=0;bounce<96;bounce++){
+        // Woodcock tracking with a constant density majorant of one.
+        for(;;){
+            p=p+ray*(-logf(1-random(rng))/extinction);
+            if(p.y<380 || p.y>3980){
+                float sky=ray.y>0?.26f+.16f*ray.y:.085f;
+                return intensity+weight*sky;
+            }
+            if(random(rng)<s.rho(p))break;
+        }
+        weight*=.994f;
+        intensity+=weight*phase(dot(ray,s.sun))*expf(-s.depth(p));
+        ray=scatter(ray,rng);
+        if(bounce>=24){
+            if(random(rng)<.055f)break;
+            weight*=1/.945f;
+        }
+    }
+    return intensity;
+}
+__global__ void trace(Scene scene,Sample *samples,float *data,int light){
+    int i=blockIdx.x;
+    unsigned seed=hash((i+count*light)*paths+threadIdx.x+481121)|1;
+    float val=path(scene,samples[i],seed);
+    __shared__ float estimates[paths];
+    estimates[threadIdx.x]=val;
+    __syncthreads();
+    if(threadIdx.x==0){
+        float sum=0;
+        for(int k=0;k<paths;k++)sum+=estimates[k];
+        data[i*9+8]=sum/paths;
+    }
+}
+
+template<typename T> T *alloc(size_t n){
+    T *p; CUDA(cudaMalloc(&p,n*sizeof(T)));return p;
+}
+template<typename T> vector<T> read(string name){
+    FILE *f=fopen(name.c_str(),"rb");
+    if(!f){perror(name.c_str());exit(1);}
+    fseek(f,0,SEEK_END);
+    vector<T> v(ftell(f)/sizeof(T)); rewind(f);
+    if(fread(v.data(),sizeof(T),v.size(),f)!=v.size())exit(1);
+    fclose(f);return v;
+}
+template<typename T> void save(string name,T *d,int n){
+    vector<T> v(n);
+    CUDA(cudaGetLastError());CUDA(cudaMemcpy(v.data(),d,sizeof(T)*n,cudaMemcpyDeviceToHost));
+    FILE *f=fopen(name.c_str(),"wb");
+    if(!f || fwrite(v.data(),sizeof(T),n,f)!=size_t(n))exit(1);
+    fclose(f);
+}
+template<typename T> cudaTextureObject_t texture(string name,int w,int h,int depth,bool tileY=false){
+    auto input=read<T>(name);
+    if(input.size()!=w*h*depth)exit(1);
+    auto channel=cudaCreateChannelDesc<T>();
+    cudaExtent size=make_cudaExtent(w,h,depth);
+    cudaArray_t a;CUDA(cudaMalloc3DArray(&a,&channel,size));
+    cudaMemcpy3DParms copy{};
+    copy.srcPtr=make_cudaPitchedPtr(input.data(),sizeof(T)*w,w,h);
+    copy.dstArray=a; copy.extent=size; copy.kind=cudaMemcpyHostToDevice;
+    CUDA(cudaMemcpy3D(&copy));
+    cudaResourceDesc res{};res.resType=cudaResourceTypeArray;res.res.array.array=a;
+    cudaTextureDesc tex{};
+    tex.normalizedCoords=true;
+    tex.addressMode[0]=tex.addressMode[2]=cudaAddressModeWrap;
+    tex.addressMode[1]=tileY?cudaAddressModeWrap:cudaAddressModeClamp;
+    tex.filterMode=cudaFilterModeLinear;
+    tex.readMode=channel.f==cudaChannelFormatKindFloat?cudaReadModeElementType:cudaReadModeNormalizedFloat;
+    cudaTextureObject_t t;
+    CUDA(cudaCreateTextureObject(&t,&res,&tex,nullptr));
+    return t;
+}
+int main(int argc,char** argv){
+    const string folder="data/volumes/";
+    if(argc<2)return 1;
+    string mode=argv[1];
+    if(mode=="density"){
+        auto h=read<Puff>("data/puffs.bin");auto p=alloc<Puff>(h.size());
+        CUDA(cudaMemcpy(p,h.data(),sizeof(Puff)*h.size(),cudaMemcpyHostToDevice));
+        auto d=alloc<unsigned char>(N);
+        density<<<N/256,256>>>(d,p,h.size());
+        save(folder+"cloud.bin",d,N);
+        detail<<<F*F*F/256,256>>>(d);
+        save(folder+"detail.bin",d,F*F*F);
+        return 0;
+    }
+    if(argc!=3)return 1;
+    string index=argv[2];bool low=index=="1";
+    Scene s{};
+    s.field=texture<unsigned char>(folder+"cloud.bin",X,Y,Z);
+    s.fine=texture<unsigned char>(folder+"detail.bin",F,F,F,true);
+    s.sun=low?make_float3(.13f,.185f,sqrtf(1-.13f*.13f-.185f*.185f)):
+              make_float3(-.72f,.57f,sqrtf(1-.72f*.72f-.57f*.57f));
+    if(mode=="depth"){
+        auto tau=alloc<float>(N);
+        bakeDepth<<<N/128,128>>>(s,tau);
+        save("data/depth.bin",tau,N);
+    } else if(mode=="trace"){
+        s.tau=texture<float>("data/depth.bin",X,Y,Z);
+        s.aux=texture<uchar4>(folder+"probes"+index+".bin",X/2,Y/2,Z/2);
+        auto data=alloc<float>(9*count);
+        auto samples=alloc<Sample>(count);
+        points<<<(count+127)/128,128>>>(s,samples,data,low);
+        trace<<<count,paths>>>(s,samples,data,low);
+        save("data/train"+index+".bin",data,9*count);
+    } else return 1;
+}

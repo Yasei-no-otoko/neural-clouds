@@ -1,6 +1,6 @@
 /data
 /references/
-/site/volumes/
+/site/volumes
 .venv/
 node_modules/
 __pycache__/
