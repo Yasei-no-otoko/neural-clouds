@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#244f80">
+  <meta name="description" content="Fly through a real-time WebGL cloudscape and compare single scattering with a tiny neural network.">
+  <title>Fast Clouds · Neural light scattering</title>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="common.css">
+  <link rel="stylesheet" href="flight.css">
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="sliders" viewBox="0 0 24 24">
+      <path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>
+    </symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+    <symbol id="shrink" viewBox="0 0 24 24"><path d="M4 9h5V4m11 5h-5V4M9 20v-5H4m16 0h-5v5"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M5.5 5H19v13.5"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol id="skip" viewBox="0 0 24 24"><path d="M5.5 5.5v13l9.5-6.5z" fill="currentColor"/><path d="M18.5 5v14" stroke-width="2.5"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8.5 5.6v12.8m7-12.8v12.8" stroke-width="3.6"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M7.4 4.8v14.4L18.9 12z" fill="currentColor" stroke-width="2.2"/></symbol>
+    <symbol id="split" viewBox="0 0 24 24">
+      <path d="M8.5 5.5h-4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h4m7-13h4a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-4M12 3v18"/>
+    </symbol>
+    <symbol id="grip" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4m8-8 4 4-4 4"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="reset" viewBox="0 0 24 24"><path d="M4 4v6h6"/><path d="M4 10a8 8 0 1 1 1 7"/></symbol>
+  </svg>
+
+  <main id="stage">
+    <canvas id="flight" aria-label="Interactive 3D flight through clouds. Drag to look around. Use W A S D to fly and Q E to descend and climb."></canvas>
+    <div id="wipe" hidden>
+      <div class="split-labels" aria-hidden="true">
+        <span>First bounce</span><span>Neural scatter</span>
+      </div>
+      <button id="handle" class="grip" aria-label="Compare lighting" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+        <svg class="icon"><use href="#grip"/></svg>
+      </button>
+    </div>
+    <div id="intro" role="status"><i></i><span>Loading cloud field</span></div>
+    <noscript>Enable JavaScript to explore the clouds.</noscript>
+  </main>
+
+  <header id="header" class="chrome">
+    <h1 class="brand"><img src="assets/mark.svg" alt="">Fast Clouds</h1>
+    <nav aria-label="Demo controls">
+      <a class="glass link" href="process/">How it works <svg class="icon"><use href="#arrow"/></svg></a>
+      <button id="settings" class="glass circle" aria-label="Settings" title="Settings" aria-expanded="false" aria-controls="options">
+        <svg class="icon"><use href="#sliders"/></svg>
+      </button>
+      <button id="fullscreen" class="glass circle" aria-label="Full screen" title="Full screen (F)">
+        <svg class="icon"><use href="#expand"/></svg>
+      </button>
+    </nav>
+  </header>
+
+  <aside id="options" class="panel glass" aria-label="Settings" hidden>
+    <div class="panel-title">Settings
+      <button class="close" aria-label="Close settings"><svg class="icon"><use href="#close"/></svg></button>
+    </div>
+    <fieldset><legend>Lighting</legend>
+      <div class="switch">
+        <label><input type="radio" name="mode" value="tour" checked><span>Tour</span></label>
+        <label><input type="radio" name="mode" value="neural"><span>Neural</span></label>
+        <label><input type="radio" name="mode" value="direct"><span>First bounce</span></label>
+      </div>
+      <p id="mode-info">The tour reveals neural scattering at 12 seconds.</p>
+    </fieldset>
+    <fieldset><legend>Render quality</legend>
+      <div class="switch">
+        <label><input type="radio" name="quality" value="eco"><span>Low</span></label>
+        <label><input type="radio" name="quality" value="auto" checked><span>Auto</span></label>
+        <label><input type="radio" name="quality" value="high"><span>High</span></label>
+      </div>
+    </fieldset>
+    <fieldset><legend>Flight speed</legend>
+      <div class="switch">
+        <label><input type="radio" name="speed" value=".5"><span>0.5×</span></label>
+        <label><input type="radio" name="speed" value="1" checked><span>1×</span></label>
+        <label><input type="radio" name="speed" value="2"><span>2×</span></label>
+      </div>
+    </fieldset>
+    <div id="guide">
+      <p>Drag to look around. Use the wheel to zoom.</p>
+      <p class="keyboard"><b>WASD</b> Fly &nbsp; <b>Q E</b> Altitude &nbsp; <b>H</b> Hide controls</p>
+    </div>
+    <output id="stats"></output>
+  </aside>
+
+  <div id="dock" class="chrome">
+    <section id="scenes" class="panel glass" aria-label="Choose a view" hidden>
+      <div class="panel-title">Flight path
+        <button class="close" aria-label="Close flight path"><svg class="icon"><use href="#close"/></svg></button>
+      </div>
+      <div id="items"></div>
+    </section>
+    <button class="glass" id="recenter" hidden><svg class="icon"><use href="#reset"/></svg> Reset view</button>
+    <section class="player glass" aria-label="Playback">
+      <div class="transport">
+        <button id="back" aria-label="Previous scene" title="Previous scene"><svg class="icon"><use href="#skip"/></svg></button>
+        <button id="toggle" aria-label="Pause" title="Pause (Space)"><svg class="icon"><use href="#pause"/></svg></button>
+        <button id="next" aria-label="Next scene" title="Next scene"><svg class="icon"><use href="#skip"/></svg></button>
+      </div>
+      <div class="rule"></div>
+      <div class="track">
+        <div class="heading">
+          <button id="scene" aria-controls="scenes" aria-expanded="false" title="Choose a scene">
+            <span>Cloud passage</span><svg class="icon"><use href="#up"/></svg>
+          </button>
+          <div class="timestamp"><span id="current">0:00</span><span> / 0:30</span></div>
+        </div>
+        <input id="timeline" aria-label="Flight time" type="range" min="0" max="30" value="0" step="0.01">
+      </div>
+      <div class="rule"></div>
+      <button id="compare" aria-pressed="false" aria-label="Compare lighting" title="Compare lighting (C)">
+        <svg class="icon"><use href="#split"/></svg><span>Compare</span>
+      </button>
+    </section>
+  </div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
