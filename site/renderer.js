@@ -298,7 +298,15 @@ export async function createRenderer(canvas, offline = false) {
   }
   function draw(
     pose,
-    { split = 0, time = 0, step = 0.53, reset = false, still = false, reference = 0 } = {}
+    {
+      split = 0,
+      time = 0,
+      step = 0.53,
+      reset = false,
+      still = false,
+      reference = 0,
+      resolve = true,
+    } = {}
   ) {
     const { origin, dusk = 0 } = pose;
     const camera = basis(pose);
@@ -341,15 +349,17 @@ export async function createRenderer(canvas, offline = false) {
     );
     gl.uniform1f(u.reuse, Math.min(count / (count + 1), still ? 0.96 : moving ? 0.68 : 0.76));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.useProgram(output.program);
-    gl.activeTexture(gl.TEXTURE5);
-    gl.bindTexture(gl.TEXTURE_2D, write.texture);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    gl.uniform1f(output.uniforms.warmth, pose.warmth ?? dusk);
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.uniform2f(output.uniforms.displaySize, canvas.width, canvas.height);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (resolve) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.useProgram(output.program);
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, write.texture);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.uniform1f(output.uniforms.warmth, pose.warmth ?? dusk);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform2f(output.uniforms.displaySize, canvas.width, canvas.height);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
     last = { origin, camera, dusk, split };
     count++;
   }
