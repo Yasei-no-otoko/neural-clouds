@@ -17,8 +17,9 @@ make volumes
 
 [bake.py](bake.py) places overlapping ellipsoids in a periodic field.
 [cloud.cu](cloud.cu) erodes the surfaces and integrates sun depth. The Python
-pass computes a signed distance estimate, local shape features and visibility
-at two spatial scales. [slice.py](slice.py) extracts the vertical section
+pass attenuates sparse fragments using a 64 m Gaussian filter before computing
+a signed distance estimate, local shape features and visibility at two
+spatial scales. [slice.py](slice.py) extracts the vertical section
 used by the explainer.
 
 | File in `data/volumes/` | Shape | Encoding |
@@ -31,8 +32,8 @@ used by the explainer.
 
 The textures are sufficient for the WebGL renderer. The thumbnails, historical
 images and reference frames are also needed for the complete site. The assets
-ZIP includes them. The two historical illustrations, `early.webp` and
-`revised.webp`, come from earlier versions of the field.
+ZIP includes them. The historical illustrations `early.webp`, `revised.webp`
+and `edge-old.webp` come from earlier versions of the field.
 
 ## Training and validation
 
@@ -67,7 +68,8 @@ node tools/browser.mjs "$BASE_URL" benchmark
 
 Validation runs the exported GLSL on all 16,000 held-out records using WebGL
 transform feedback. The stills command renders the tour thumbnails, the
-two lighting passes and the high and low sun views. The benchmark requires
+two lighting passes, a first-bounce close-up of the current cloud edge and
+the high and low sun views. The benchmark requires
 `EXT_disjoint_timer_query_webgl2`. It replaces
 [benchmark.json](../site/process/benchmark.json) with timings from your
 hardware. The fixed view compares the two lighting passes. The sunset test

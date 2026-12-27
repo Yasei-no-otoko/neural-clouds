@@ -28,6 +28,7 @@ try {
   await page.locator('#intro').waitFor({ state: 'hidden' });
   await page.locator('#wipe').waitFor();
   assert.ok(await page.locator('#flight').isVisible());
+  assert.equal(await page.locator('#items button').count(), 6);
   const error = await page.evaluate(() =>
     document.getElementById('flight').getContext('webgl2').getError()
   );
@@ -47,6 +48,14 @@ try {
     [...images]
   );
   await page.goto(base + '/process/');
+  const edges = page.locator('#edges-compare');
+  await edges.press('End');
+  assert.equal(await edges.getAttribute('aria-valuetext'), '100 percent earlier field');
+  assert.equal(
+    await page.locator('#field .pair').evaluate((el) => el.style.getPropertyValue('--seam')),
+    '100%'
+  );
+  assert.equal(await page.locator('#compare').inputValue(), '43');
   const links = await page.locator('a.source').evaluateAll((items) => items.map((item) => item.href));
   for (const url of links) {
     const res = await fetch(url, { method: 'HEAD' });

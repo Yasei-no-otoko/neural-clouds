@@ -21,6 +21,8 @@ const comparison = JSON.parse(readFileSync(new URL('../site/process/comparison.j
 export const images = new Set([
   ...shots.map(({ image }) => image + '.webp'),
   'early.webp',
+  'edge-old.webp',
+  'edge.webp',
   'revised.webp',
   'single.webp',
   'high-sun.webp',

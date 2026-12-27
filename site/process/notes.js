@@ -1,11 +1,12 @@
 const $ = (id) => document.getElementById(id);
-const compare = $('compare');
-function updateCompare() {
-  compare.parentNode.style.setProperty('--seam', compare.value + '%');
-  compare.setAttribute('aria-valuetext', compare.value + ' percent first bounce');
+for (const compare of document.querySelectorAll('.pair input')) {
+  function updateCompare() {
+    compare.parentNode.style.setProperty('--seam', compare.value + '%');
+    compare.setAttribute('aria-valuetext', compare.value + ' percent ' + compare.dataset.left);
+  }
+  compare.oninput = updateCompare;
+  updateCompare();
 }
-compare.oninput = updateCompare;
-updateCompare();
 
 const chapters = [...document.querySelectorAll('nav a')];
 function chapter() {

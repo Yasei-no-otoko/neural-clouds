@@ -6,15 +6,16 @@ import validate from './validate.mjs';
 const address = process.argv[2];
 const job = process.argv[3] || 'stills';
 if (!address) throw Error('Specify a base URL for the running server.');
-async function capture(page, file, time, split = 0, w = 1600, h = 904) {
+async function capture(page, file, time, split = 0, w = 1600, h = 904, lens = {}) {
   const data = await page.evaluate(
-    ({ w, h, time, split }) => {
+    ({ w, h, time, split, lens }) => {
       const { canvas, renderer, flight } = window.study;
       canvas.width = w;
       canvas.height = h;
       renderer.resize(w, h);
+      const pose = { ...flight.pathAt(time, w / h), ...lens };
       for (let i = 0; i < 40; i++) {
-        renderer.draw(flight.pathAt(time, w / h), {
+        renderer.draw(pose, {
           step: 0.38,
           still: true,
           reset: i === 0,
@@ -25,7 +26,7 @@ async function capture(page, file, time, split = 0, w = 1600, h = 904) {
       }
       return canvas.toDataURL('image/webp', 0.947);
     },
-    { w, h, time, split }
+    { w, h, time, split, lens }
   );
   if (!data.startsWith('data:image/webp')) throw Error('WebP encoding unavailable');
   fs.writeFileSync('data/volumes/' + file + '.webp', Buffer.from(data.split(',')[1], 'base64'));
@@ -140,9 +141,11 @@ try {
     const times = process.argv.slice(4).map(Number);
     await compare(page, times.length ? times : [14, 18.5, 23.8, 26.6]);
   } else if (job === 'stills') {
-    await capture(page, 'passage', 0, 0, 1760, 1000);
+    await capture(page, 'dawn', 0, 0, 1760, 1000);
+    await capture(page, 'passage', 6.15, 0, 832, 468);
     await capture(page, 'scatter', 12.5);
     await capture(page, 'single', 12.5, 1);
+    await capture(page, 'edge', 10.6, 1, 1200, 738, { yaw: 22, pitch: 16, fov: 18 });
     await capture(page, 'water', 18, 0, 832, 468);
     await capture(page, 'silver', 22.95, 0, 832, 468);
     await capture(page, 'high-sun', 20, 0, 1120, 700);

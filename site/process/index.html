@@ -31,7 +31,7 @@
           <span class="tag">First bounce</span>
           <span class="tag">Neural scatter</span>
           <div class="seam"><b><svg class="icon" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4m8-8 4 4-4 4"/></svg></b></div>
-          <input type="range" aria-label="Share of the frame showing first bounce only" min="0" max="100" value="43" id="compare">
+          <input type="range" aria-label="Share of the frame showing first bounce only" data-left="first bounce" min="0" max="100" value="43" id="compare">
         </div>
         <figcaption>
           <span>Same camera, same cloud, 12.5 seconds into the flight.</span>
@@ -64,11 +64,32 @@
             </div>
             <p>My first clouds looked soft even at close range. Light was traveling too far through the dense cores. I raised the extinction coefficient from 0.030 to 0.072 per meter, sharpened the small cavities, then traced and trained again.</p>
             <p>The grid measures 384 × 128 × 384 cells. Each cell spans 32 meters. A smaller, repeating 3D texture adds detail between cells. The browser flies a camera through that fixed volume. There’s no simulation of wind or water vapor. The sense of motion comes from parallax as the camera passes between cloud banks.</p>
+            <h3 id="edges">Why are some folds gray and others blue?</h3>
+            <p>At ten seconds in the reference clip, gray patches follow the sunlit tops and sides of the cloud. Blue extends into the sheltered folds. I could see both colors on large bulges and small ridges. The footage alone can’t tell us how the author built the density field, but the colors looked more closely tied to light than to the size of the detail.</p>
+            <figure>
+              <div class="pair">
+                <img src="../volumes/edge.webp" width="1200" height="738" loading="lazy" alt="Rounded ridges along the revised cloud, with blue in the shadows and gray along the lit edges.">
+                <img src="../volumes/edge-old.webp" width="1200" height="738" loading="lazy" alt="The same view of the earlier cloud with wisps and small pieces extending above the crest.">
+                <span class="tag">Earlier field</span>
+                <span class="tag">Revised field</span>
+                <div class="seam"><b><svg class="icon" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4m8-8 4 4-4 4"/></svg></b></div>
+                <input type="range" aria-label="Share of the frame showing the earlier cloud field" data-left="earlier field" min="0" max="100" value="43" id="edges-compare">
+              </div>
+              <figcaption>Close-up at 10.6 seconds. Drag across the crest to compare the two shapes with the camera, sun and first-bounce shader held fixed.</figcaption>
+            </figure>
+            <p>Here the coarse grid and the fine texture feed one density value. Where sunlight grazes the surface it mixes with blue skylight and the cloud looks gray. In shadow the cooler light dominates. The two colors persist on both sides of the slider, even as the smallest wisps disappear.</p>
+            <p>I reduced the displacement of the smallest ridges and thinned out fragments with very little cloud around them. Then I rebuilt the lighting grids and retrained the network on the new shapes.</p>
+            <details>
+              <summary>How many small fragments disappeared?</summary>
+              <p>I averaged the coarse density around each cell with a Gaussian filter (64 m standard deviation). I removed cells with a neighborhood average below 18 on a 0–255 scale and gradually restored their full density as the average rose to 69.</p>
+              <p>For a separate check, I counted isolated groups of one to eight cells with density at least 84, joining cells that share a face. One tile went from 2,010 groups to 298, while about 8.2% of cells met the threshold in both versions. This measures the coarse grid before adding fine texture or joining neighboring tiles. It gives a rough indication of how fragmented the field is.</p>
+            </details>
             <a class="source" href="bake.txt">Read the volume builder ↗</a>
           </section>
 
           <section id="direct">
             <h2>How much sun reaches one point?</h2>
+            <p>In the opening shot the camera pans left and travels sideways. That sideways motion changes which part of the cloud blocks the sun. As the disk starts to peek through the left edge, the shader measures the light reaching the camera there and uses it to brighten the surrounding haze.</p>
             <p>The shader walks a ray from the camera into the scene. Wherever it finds cloud, it looks toward the sun. It divides the first <strong>420 meters</strong> into five intervals, with closer spacing near the point. One lookup gives the optical depth for the rest of the way to the sun.</p>
             <figure>
               <div class="instrument">
@@ -157,15 +178,15 @@ direct = phase × exp(−τ)</code></pre>
               <caption>Average light error on 16,000 held-out points</caption>
               <thead><tr><th>Training run</th><th>Weights &amp; biases</th><th>Error</th></tr></thead>
               <tbody>
-                <tr><th>256 paths</th><td>162</td><td>0.2564</td></tr>
-                <tr><th>2,048 paths</th><td>162</td><td>0.2486</td></tr>
-                <tr><th>With slope and cover</th><td>194</td><td>0.2001</td></tr>
-                <tr><th>Wider first layer</th><td>278</td><td>0.2009</td></tr>
+                <tr><th>256 paths</th><td>162</td><td>0.2534</td></tr>
+                <tr><th>2,048 paths</th><td>162</td><td>0.2477</td></tr>
+                <tr><th>With slope and cover</th><td>194</td><td>0.2014</td></tr>
+                <tr><th>Wider first layer</th><td>278</td><td>0.2017</td></tr>
               </tbody>
             </table>
-            <p>Longer walks and more paths reduced the error by 3%. The biggest gain came from giving the model slope and cover. The two larger models finished very close, so I kept the 194-parameter version. Its mean absolute error was <span id="mae">0.200</span>, about 22% below the control. A constant fill set to the training median scored <span id="constant">0.649</span>.</p>
+            <p>Longer walks and more paths reduced the error by 2.2%. The biggest gain came from giving the model slope and cover. The two larger models finished very close, so I kept the 194-parameter version. Its mean absolute error was <span id="mae">0.201</span>, about 20.5% below the control. A constant fill set to the training median scored <span id="constant">0.656</span>.</p>
             <p class="fine">Each run uses the same long-walk validation targets. I measured the sum of both outputs before color grading, in relative light units. These points come from the same cloud field as the training points. <a href="results.json">Training results ↗</a></p>
-            <p>I also wanted to see what the error looks like. I traced four entire views using a 2 m camera step, 6 m sunlight steps, up to 4,096 paths per pixel and up to 4,096 collisions per path. The reference traces sunlight through the full volume at every collision. At 14 seconds the network lifts the shadow under the upper tuft. Most of that difference survives when I hold the first bounce fixed. Across the four frames the average error in cloud pixels ranges from 3.34 to 6.13 levels per channel on a 0–255 scale. The reference itself has about 1.18 to 1.49 levels of sampling noise.</p>
+            <p>I also wanted to see what the error looks like. I traced four entire views using a 2 m camera step, 6 m sunlight steps, up to 4,096 paths per pixel and up to 4,096 collisions per path. The reference traces sunlight through the full volume at every collision. At 14 seconds the network brightens the shadow under the top of the tower and picks out small ridges that look softer in the path trace. When I hold the first bounce fixed, the average error barely changes. Most of the visible difference comes from the estimate of indirect light. Across the four frames the average error in cloud pixels ranges from 3.05 to 6.55 levels per channel on a 0–255 scale. The reference itself has about 1.21 to 1.61 levels of sampling noise.</p>
             <div class="drafts">
               <figure><a href="../compare/"><img src="../volumes/shot-140-live.webp" width="1152" height="648" loading="lazy" alt="The tower at 14 seconds with learned scattering."></a><figcaption>WebGL with neural scattering</figcaption></figure>
               <figure><a href="../compare/"><img src="../volumes/shot-140-full.webp" width="1152" height="648" loading="lazy" alt="The same view with slightly deeper shadows under the top of the tower."></a><figcaption>Offline path trace</figcaption></figure>
@@ -173,7 +194,7 @@ direct = phase × exp(−τ)</code></pre>
             <div class="links"><a class="source" href="../compare/">Explore four comparisons ↗</a><a class="source" href="../compare/?t=14&amp;view=diff">See the error map ↗</a><a class="source" href="reference.txt">Reference code ↗</a></div>
             <h3>Why distant clouds looked detached</h3>
             <p>The old shader faded the ocean toward the sky and the clouds toward a separate blue color. Their contrast changed at different rates. The fine cloud detail also repeated every 600 m, so it drifted out of alignment with the baked shadows when the larger grid repeated.</p>
-            <p>I aligned 20 detail tiles with each 12.288 km cloud tile. The sea and the clouds now share one model of the air between them and the camera. It combines a constant extinction term with haze that thins exponentially as altitude increases. I integrate this along the viewing ray, then blend toward the sky color in that direction. The most distant clouds fade out before the 30 km limit.</p>
+            <p>I aligned 20 detail tiles with each 12.288 km cloud tile. The sea and the clouds use the same formula for how much light survives the trip to the camera. It combines a constant extinction term with haze that thins exponentially as altitude increases. Nearby cloud banks pick up extra blue light from the sky. This tint fades with distance so that by 13.5 km the clouds and the water blend toward the same color in a given direction. The most distant clouds fade out before the 30 km limit.</p>
             <details><summary>See the haze calculation</summary>
               <pre><code>ρ(h) = exp(−h / 1750)
 τ = 0.000033 d + 0.000075 ∫ ρ(h(s)) ds

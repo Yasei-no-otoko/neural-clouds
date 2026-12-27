@@ -1,7 +1,9 @@
 # Fast Clouds
 
-Fly through a field of cumulus clouds in WebGL 2. At ten seconds, the tour shows
-what sunlight looks like after a single bounce. A wipe reveals how much light a
+Fly through a field of cumulus clouds in WebGL 2. The flight opens with a slow
+pan past a backlit cloud. At five seconds the camera enters a corridor between
+two cloud banks. At ten seconds the tour shows what sunlight looks like after
+a single bounce. A wipe reveals how much light a
 194-parameter neural network adds to the shadows. At twenty seconds, the camera
 holds still while the sun sets and the cloud shadows cross the water.
 
@@ -12,7 +14,7 @@ stay fixed as the camera and light move.
 ## Run the demo
 
 Use Node.js 20 or newer. The **fast-clouds.zip** release includes the source,
-trained network, six binary grids and all 22 images. Unzip it, open the
+trained network, six binary grids and all 25 images. Unzip it, open the
 `fast-clouds` directory and run the server.
 
 ```sh
@@ -40,10 +42,11 @@ CUDA, Python and npm packages are optional for playback.
 
 | Path | View |
 | --- | --- |
-| `/` | The five-shot, 30-second flight |
+| `/` | The six-shot, 30-second flight |
 | `/?t=12.5&paused&compare` | Drag the boundary between direct and neural lighting |
 | `/?t=20&replay` | Loop the sunset at half speed with the controls hidden |
 | `/process/` | Explore a cloud cross section, the training process and GPU timings |
+| `/process/#edges` | Slide between the earlier and revised cloud silhouettes under identical lighting |
 | `/compare/` | Compare four matched views against offline path traces and inspect the error maps |
 
 Scrub the timeline or click the shot name to jump. Drag to look around, scroll
@@ -70,8 +73,9 @@ npm run tour
 The command starts its own temporary server and writes
 `data/exports/fast-clouds-2160x3840-60.mp4`. It renders 1,800 distinct frames
 at exact 1/60-second intervals with 24 samples per frame. The silent H.264
-video uses the portrait camera path. The lighting wipe remains visible and
-the controls, divider and labels are omitted.
+video uses the portrait camera path. A six-pixel white line moves from right
+to left during the lighting wipe (11.15–13.80 seconds). Controls and labels
+are hidden throughout.
 
 ## Source map
 

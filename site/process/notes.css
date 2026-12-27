@@ -97,6 +97,12 @@ h1 {
   object-fit: cover;
   user-select: none;
 }
+#field .pair img {
+  aspect-ratio: 1200 / 738;
+}
+#edges {
+  scroll-margin-top: 5rem;
+}
 .pair img + img {
   position: absolute;
   inset: 0;
