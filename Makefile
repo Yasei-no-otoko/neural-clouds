@@ -2,7 +2,7 @@ PYTHON ?= python3
 TRAIN_PYTHON ?= $(PYTHON)
 .PHONY: bake train
 bake: data/bin/cloud
-	test -e site/volumes || ln -s ../data/volumes site/volumes
+	test -L site/volumes || ln -s ../data/volumes site/volumes
 	$(PYTHON) tools/bake.py
 	$(PYTHON) tools/slice.py
 	pigz -n -9 -kf data/volumes/slice.bin

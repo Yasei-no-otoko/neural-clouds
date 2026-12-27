@@ -9,7 +9,7 @@ uniform vec2 resolution;
 uniform vec3 origin, previousOrigin;
 uniform mat3 camera, previousCamera;
 uniform vec3 sun;
-uniform float dusk, time, jitter, detailScale, reuse, split, oldSplit;
+uniform float dusk, time, jitter, stepScale, reuse, split, oldSplit;
 out vec4 frag;
 
 const vec3 size = vec3(12288.,4096.,12288.);
@@ -132,7 +132,7 @@ void main(){
             t+=distanceToCloud-72.;
             continue;
         }
-        float stepSize=detailScale*clamp(8.+.0048*t,9.,94.);
+        float stepSize=stepScale*clamp(8.+.0048*t,9.,94.);
         vec3 p=start+rd*(xi*stepSize);
         t+=stepSize;
         float rho=density(p);
