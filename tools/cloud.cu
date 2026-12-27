@@ -57,7 +57,7 @@ D float worley(V p,int n){
     return sqrtf(d);
 }
 constexpr int X=384,Y=128,Z=384,N=X*Y*Z,F=96;
-constexpr float L=12288.f,H=4096.f, extinction=.030f;
+constexpr float L=12288.f,H=4096.f, extinction=.072f;
 struct Puff{V c,r;};
 D float wrap(float a){return a-L*roundf(a/L);}
 D V position(int i){
@@ -71,7 +71,7 @@ __global__ void density(unsigned char* out,Puff *puffs,int count){
     V p=position(i), t=p*(1/L);
     out[i]=0;
     if(p.y<395 || p.y>3980) return;
-    V q=p+turbulence(t,21)*200+turbulence(t,45)*90+turbulence(t,96)*38;
+    V q=p+turbulence(t,21)*173+turbulence(t,45)*58+turbulence(t,96)*25;
     float d=-2000;
     for(int j=0;j<count;j++){
         Puff a=puffs[j];
@@ -83,20 +83,20 @@ __global__ void density(unsigned char* out,Puff *puffs,int count){
         d=fmaxf(d,b)+20*blend*blend;
     }
     if(d<-420) return;
-    V w=t+turbulence(t,63)*.005f+turbulence(t,128)*.002f;
-    d+= (0.48f-worley(w,28))*395 + (0.50f-worley(w,62))*200
-        +(0.49f-worley(w,132))*101 + (0.50f-worley(t,250))*56;
-    d+=85*noise(t,26)+48*noise(t,58)+26*noise(t,127)+13*noise(t,282);
+    V w=t+turbulence(t,63)*.0028f+turbulence(t,128)*.0015f;
+    d+= (0.48f-worley(w,28))*345 + (0.50f-worley(w,62))*220
+        +(0.49f-worley(w,132))*122 + (0.50f-worley(t,250))*61;
+    d+=65*noise(t,26)+35*noise(t,58)+16*noise(t,127)+9*noise(t,282);
     d=fminf(d,p.y-524.f+110*noise(t,19)+65*noise(t,55)+25*noise(t,147));
-    d=fminf(d,3870.f-p.y+80*noise(t,38));
-    float rho=smooth(-82,110,d)*(.82f+.15f*noise(t,49)+.12f*noise(t,13));
+    d=fminf(d,3530.f-p.y+58*noise(t,38)+32*noise(t,140));
+    float rho=smooth(-58,74,d)*(.82f+.15f*noise(t,49)+.12f*noise(t,13));
     out[i]=__saturatef(rho)*255+.5f;
 }
 __global__ void detail(unsigned char* out){
     int i=blockIdx.x*blockDim.x+threadIdx.x;
     V t=v(i%F+.5f,(i/F)%F+.5f,i/(F*F)+.5f)*(1.f/F);
     V w=t+turbulence(t,7)*.043f+turbulence(t,16)*.023f;
-    float s=.55f+(worley(w,6)-.52f)*.79f+(worley(w,13)-.52f)*.52f
+    float s=.55f+(worley(w,6)-.52f)*.97f+(worley(w,13)-.52f)*.70f
          +(worley(t,27)-.52f)*.32f+.17f*noise(w,9)+.1f*noise(t,37);
     out[i]=__saturatef(s)*255+.5f;
 }
@@ -107,7 +107,7 @@ struct Scene{
         float d=tex3D<float>(field,p.x/L,p.y/H,p.z/L);
         if(d<=.0001f)return 0;
         float r=tex3D<float>(fine,p.x/600,p.y/600,p.z/600);
-        return __saturatef(1.24f*d-.37f*r);
+        return __saturatef(1.4f*d-.84f*r);
     }
     D float depth(V p){
         return tex3D<float>(tau,p.x/L,p.y/H,p.z/L);

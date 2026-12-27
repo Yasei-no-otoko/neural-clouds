@@ -41,18 +41,24 @@ for args in [(6520,5300,2620,1210), (7510,4260,1130,760),
              (5450,4490,1030,620), (8600,5780,1370,800),
              (1940,4280,2080,1190), (2660,5810,1040,650),
              (11400,2660,890,850), (8700,1460,790,770),
-             (1210,8400,2510,1320), (4170,9120,1610,880),
+             (1210,8400,2510,1320), (4880,9380,1080,715),
              (6690,11100,2180,1150), (9730,8610,2780,1200),
              (10840,10020,950,1020), (2900,11600,560,590)]:
     bank(*args)
-for _ in range(58):
+for _ in range(43):
     x,z=rng.uniform(0,12288,2)
-    if 2800 < x < 7300 and z < 4400: continue
+    if 2700 < x < 7300 and z < 6900: continue
     r=rng.uniform(100,410)
     for _ in range(5):
         puffs.append([x+rng.normal()*r*.76, rng.uniform(670,910),z+rng.normal()*r*.48,
                       r, r*rng.uniform(.34,.8),r*.86])
 
+puffs.extend([[7130,2880,5490,729,508,597],[6660,2760,5670,603,631,557],
+              [6720,2540,5150,586,591,278],[6900,3170,5410,550,380,460],
+              [7310,1985,4830,596,624,681],[7010,2725,4920,449,514,444],
+              [7420,3060,5380,511,388,471],[6390,2960,5400,420,358,420],
+              [7240,3120,5210,377,385,380],[6870,2870,4880,428,457,396],
+              [6270,2870,5070,334,341,334],[6590,2880,4680,310,348,345]])
 np.asarray(puffs, np.float32).tofile(root/"puffs.bin")
 subprocess.run([generator, "density"], check=True)
 shape = (384,128,384)  # z, altitude, x
@@ -75,9 +81,9 @@ for i in [0,1]:
     def smooth(radius):
         return gaussian_filter(vis, radius/64, mode=('wrap','nearest','wrap'))
     aux = np.stack([.625+dist/2048, np.sqrt(tau.reshape(192,2,64,2,192,2).mean((1,3,5))/36),
-                    smooth(120), smooth(490)], axis=-1)
+                    smooth(89), smooth(390)], axis=-1)
     # Constant values beyond the region queried by the shader compress well.
-    aux[...,1:][dist < -620] = 0
+    aux[:,2:,:,1:][dist[:,2:] < -620] = 0
     aux[...,2:][dist < -180] = 0
     np.rint(255*aux.clip(0,1)).astype(np.uint8).tofile(volumes/f'probes{i}.bin')
     subprocess.run([generator, "trace", str(i)], check=True)

@@ -1,0 +1,146 @@
+const vertexSource = `#version 300 es
+void main(){
+  vec2 pos = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  gl_Position = vec4(pos*2.-1.,0.,1.);
+}`;
+
+function program(gl, fragmentSource) {
+  const program = gl.createProgram();
+  for (const [type, source] of [[gl.VERTEX_SHADER,vertexSource],[gl.FRAGMENT_SHADER,fragmentSource]]) {
+    const shader=gl.createShader(type);
+    gl.shaderSource(shader,source);
+    gl.compileShader(shader);
+    gl.attachShader(program,shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) {
+    const log=gl.getAttachedShaders(program).map(s=>gl.getShaderInfoLog(s)).join('\n');
+    throw new Error(log || gl.getProgramInfoLog(program));
+  }
+  const uniforms={};
+  for (let i=0;i<gl.getProgramParameter(program,gl.ACTIVE_UNIFORMS);i++) {
+    const {name}=gl.getActiveUniform(program,i);
+    uniforms[name]=gl.getUniformLocation(program,name);
+  }
+  gl.useProgram(program);
+  for (const [index,name] of ['field','fine','probes','noiseMap','history','frame'].entries()) {
+    if (uniforms[name]) gl.uniform1i(uniforms[name],index);
+  }
+  return {program,uniforms};
+}
+
+function setupTexture(gl, target, unit, wrap, wrapY=wrap) {
+  gl.activeTexture(gl.TEXTURE0+unit);
+  const texture=gl.createTexture();
+  gl.bindTexture(target, texture);
+  gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(target,gl.TEXTURE_WRAP_S,wrap);
+  gl.texParameteri(target,gl.TEXTURE_WRAP_T,wrapY);
+  if(target===gl.TEXTURE_3D) gl.texParameteri(target,gl.TEXTURE_WRAP_R,wrap);
+  return texture;
+}
+
+async function fetchChecked(url) {
+  const response=await fetch(url);
+  if (!response.ok) throw new Error('Could not load '+url);
+  return response;
+}
+
+async function volume(gl, file, unit, w, h, d, rgba=false, repeatY=false) {
+  const data=new Uint8Array(await (await fetchChecked('./volumes/'+file+'.bin')).arrayBuffer());
+  if(data.length!==w*h*d*(rgba?4:1)) throw new Error('Incomplete volume '+file);
+  const texture=setupTexture(gl,gl.TEXTURE_3D,unit,gl.REPEAT,repeatY?gl.REPEAT:gl.CLAMP_TO_EDGE);
+  gl.texImage3D(gl.TEXTURE_3D,0,rgba?gl.RGBA8:gl.R8,w,h,d,0,rgba?gl.RGBA:gl.RED,gl.UNSIGNED_BYTE,data);
+  return texture;
+}
+
+const rad = Math.PI/180;
+export function basis({yaw, pitch, fov}) {
+  const a=yaw*rad, b=pitch*rad;
+  const f=.5/Math.tan(fov*rad*.5);
+  return [Math.cos(a),0,-Math.sin(a),
+    -Math.sin(a)*Math.sin(b),Math.cos(b),-Math.cos(a)*Math.sin(b),
+    f*Math.sin(a)*Math.cos(b),f*Math.sin(b),f*Math.cos(a)*Math.cos(b)];
+}
+const sunlight=[[-.72,.57,Math.sqrt(1-.72**2-.57**2)],[.13,.185,Math.sqrt(1-.13**2-.185**2)]];
+
+export async function createRenderer(canvas) {
+  const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,powerPreference:'high-performance'});
+  if(!gl || gl.getParameter(gl.MAX_3D_TEXTURE_SIZE)<384) throw new Error('This flight needs WebGL 2 with 384³ textures.');
+  const shaders=Promise.all(['cloud','network','finish'].map(async name=>(await fetchChecked('./'+name+'.glsl')).text()));
+  const fields=Promise.all([volume(gl,'cloud',0,384,128,384),volume(gl,'detail',1,96,96,96,false,true),
+    volume(gl,'probes0',2,192,64,192,true),volume(gl,'probes1',2,192,64,192,true)]);
+  const [cloud, network, finish]=await shaders;
+  const source=cloud.replace('// NETWORK',network);
+  const neural=program(gl,source.replace('#version 300 es','#version 300 es\n#define NEURAL'));
+  const direct=program(gl,source);
+  const output=program(gl,finish);
+  const noise=new Uint8Array(256*256);
+  let seed=11456;
+  for (let i=0;i<noise.length;i++){
+    seed=Math.imul(seed,1664525)+1013904223|0;
+    noise[i]=seed>>>24;
+  }
+  setupTexture(gl,gl.TEXTURE_2D,3,gl.REPEAT);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,256,256,0,gl.RED,gl.UNSIGNED_BYTE,noise);
+  const [, , day, evening]=await fields;
+  const targets=[0,1].map(()=>({
+    buffer:gl.createFramebuffer(),texture:setupTexture(gl,gl.TEXTURE_2D,4,gl.CLAMP_TO_EDGE)
+  }));
+  let width=0, height=0, last=null, count=0;
+  function resize(w,h) {
+    if (w===width && h===height)return;
+    width=w; height=h; last=null;
+    gl.activeTexture(gl.TEXTURE4);
+    for (const target of targets) {
+      gl.bindTexture(gl.TEXTURE_2D,target.texture);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,target.buffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,target.texture,0);
+      if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw new Error('Could not allocate render targets.');
+    }
+  }
+  function draw(pose,{split=0,time=0,step=1,reset=false,still=false}={}) {
+    const {origin,dusk=0}=pose;
+    const camera=basis(pose);
+    if(reset||dusk!==last?.dusk)last=null;
+    if(!last)count=0;
+    const prev=last??{origin,camera,split};
+    const pass=split===1?direct:neural;
+    gl.useProgram(pass.program);
+    gl.viewport(0,0,width,height);
+    const write=targets[count%2], read=targets[1-count%2];
+    gl.bindFramebuffer(gl.FRAMEBUFFER,write.buffer);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_3D,dusk?evening:day);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D,read.texture);
+    const u=pass.uniforms;
+    gl.uniform2f(u.resolution,width,height);
+    gl.uniformMatrix3fv(u.camera,false,camera);
+    gl.uniformMatrix3fv(u.previousCamera,false,prev.camera);
+    gl.uniform3fv(u.origin,origin);
+    gl.uniform3fv(u.previousOrigin,prev.origin);
+    gl.uniform3fv(u.sun,sunlight[dusk]);
+    gl.uniform1f(u.dusk,dusk);
+    gl.uniform1f(u.time,time);
+    gl.uniform1f(u.split,split);
+    gl.uniform1f(u.oldSplit,prev.split);
+    gl.uniform1f(u.detailScale,step);
+    gl.uniform1f(u.jitter,(count*.61803398875)%1);
+    gl.uniform1f(u.reuse,Math.min(count/(count+1), still?.95:.80));
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.useProgram(output.program);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, write.texture);
+    gl.viewport(0,0,canvas.width,canvas.height);
+    gl.uniform2f(output.uniforms.displaySize,canvas.width,canvas.height);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    last={origin,camera,dusk,split};
+    count++;
+  }
+  return {gl,draw,resize};
+}
