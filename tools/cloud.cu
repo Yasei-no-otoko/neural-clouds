@@ -120,9 +120,9 @@ __global__ void bakeDepth(Scene scene,float *tau){
     int i=blockIdx.x*blockDim.x+threadIdx.x;
     V p=position(i);
     float sum=0;
-    for(float t=8;p.y+t*scene.sun.y<H;t+=16)
+    for(float t=4;p.y+t*scene.sun.y<H;t+=8)
         sum+=scene.rho(p+scene.sun*t);
-    tau[i]=sum*extinction*16;
+    tau[i]=sum*extinction*8;
 }
 // The solid-angle factor 1/(4 pi) is included in the light intensity.
 D float hg(float mu,float g){
@@ -140,7 +140,7 @@ D V scatter(V ray,unsigned& seed){
     float mu=(1+g*g-s*s)/(2*g);
     return turn(ray,mu,6.2831853f*random(seed));
 }
-constexpr int paths=64, count=148000;
+constexpr int paths=256, count=74000, columns=10;
 struct Sample{V p,ray;};
 __global__ void points(Scene s,Sample *samples,float *x,int light){
     int i=blockIdx.x*blockDim.x+threadIdx.x;
@@ -165,47 +165,57 @@ __global__ void points(Scene s,Sample *samples,float *x,int light){
         float t0=420*k*k/25.f,t1=420*(k+1)*(k+1)/25.f;
         tau+=s.rho(p+s.sun*lerp(t0,t1,random(rng)))*(t1-t0)*extinction;
     }
-    float *f=x+i*9;
+    float *f=x+i*columns;
     f[0]=1/(1+tau);
     f[1]=a.z; f[2]=a.w; f[3]=__saturatef((a.x-.59f)*4.f);
     f[4]=rho; f[5]=p.y/H; f[6]=sqrtf(fmaxf(0,1-mu)*.5f); f[7]=s.sun.y;
 }
-D float path(Scene s,Sample sample,unsigned rng){
+D float2 path(Scene s,Sample sample,unsigned rng){
     // Backwards random walk. Skip next-event estimation at the starting
     // vertex: that is precisely the direct term evaluated in the browser.
     V p=sample.p, ray=scatter(sample.ray,rng);
     float intensity=0, weight=1;
-    for(int bounce=0;bounce<96;bounce++){
+    for(int bounce=0;bounce<512;bounce++){
         // Woodcock tracking with a constant density majorant of one.
         for(;;){
             p=p+ray*(-logf(1-random(rng))/extinction);
             if(p.y<380 || p.y>3980){
                 float sky=ray.y>0?.26f+.16f*ray.y:.085f;
-                return intensity+weight*sky;
+                return make_float2(intensity,weight*sky);
             }
             if(random(rng)<s.rho(p))break;
         }
-        weight*=.994f;
-        intensity+=weight*phase(dot(ray,s.sun))*expf(-s.depth(p));
+        // Preserve the long paths through the dense core. Near the lit
+        // boundary, resolve the first 64 m before reading the depth grid.
+        weight*=.9996f;
+        float tau=s.depth(p+s.sun*64);
+        if(tau<12){
+            for(int k=0;k<4;k++)tau+=s.rho(p+s.sun*(8.f+16*k))*(extinction*16);
+        }
+        intensity+=weight*phase(dot(ray,s.sun))*expf(-tau);
         ray=scatter(ray,rng);
-        if(bounce>=24){
-            if(random(rng)<.055f)break;
-            weight*=1/.945f;
+        if(bounce>=63){
+            if(random(rng)<.004f)break;
+            weight*=1/.996f;
         }
     }
-    return intensity;
+    return make_float2(intensity,0);
 }
 __global__ void trace(Scene scene,Sample *samples,float *data,int light){
     int i=blockIdx.x;
     unsigned seed=hash((i+count*light)*paths+threadIdx.x+481121)|1;
-    float val=path(scene,samples[i],seed);
-    __shared__ float estimates[paths];
+    float2 val=path(scene,samples[i],seed);
+    __shared__ float2 estimates[paths];
     estimates[threadIdx.x]=val;
     __syncthreads();
     if(threadIdx.x==0){
-        float sum=0;
-        for(int k=0;k<paths;k++)sum+=estimates[k];
-        data[i*9+8]=sum/paths;
+        float2 sum={0,0};
+        for(int k=0;k<paths;k++){
+            sum.x+=estimates[k].x;
+            sum.y+=estimates[k].y;
+        }
+        data[i*columns+8]=sum.x/paths;
+        data[i*columns+9]=sum.y/paths;
     }
 }
 
@@ -263,23 +273,29 @@ int main(int argc,char** argv){
         return 0;
     }
     if(argc!=3)return 1;
-    string index=argv[2];bool low=index=="1";
+    string index=argv[2];int light=std::stoi(index);
     Scene s{};
     s.field=texture<unsigned char>(folder+"cloud.bin",X,Y,Z);
     s.fine=texture<unsigned char>(folder+"detail.bin",F,F,F,true);
-    s.sun=low?make_float3(.13f,.185f,sqrtf(1-.13f*.13f-.185f*.185f)):
-              make_float3(-.72f,.57f,sqrtf(1-.72f*.72f-.57f*.57f));
+    const V suns[]={
+        make_float3(-.72f,.57f,sqrtf(1-.72f*.72f-.57f*.57f)),
+        make_float3(.13f,.185f,sqrtf(1-.13f*.13f-.185f*.185f)),
+        make_float3(-.65f,.735f,sqrtf(1-.65f*.65f-.735f*.735f)),
+        make_float3(-.94f,.13f,sqrtf(1-.94f*.94f-.13f*.13f))
+    };
+    if(light<0 || light>3)return 1;
+    s.sun=suns[light];
     if(mode=="depth"){
         auto tau=alloc<float>(N);
         bakeDepth<<<N/128,128>>>(s,tau);
         save("data/depth.bin",tau,N);
     } else if(mode=="trace"){
         s.tau=texture<float>("data/depth.bin",X,Y,Z);
-        s.aux=texture<uchar4>(folder+"probes"+index+".bin",X/2,Y/2,Z/2);
-        auto data=alloc<float>(9*count);
+        s.aux=texture<uchar4>((light<2?folder:"data/")+"probes"+index+".bin",X/2,Y/2,Z/2);
+        auto data=alloc<float>(columns*count);
         auto samples=alloc<Sample>(count);
-        points<<<(count+127)/128,128>>>(s,samples,data,low);
-        trace<<<count,paths>>>(s,samples,data,low);
-        save("data/train"+index+".bin",data,9*count);
+        points<<<(count+127)/128,128>>>(s,samples,data,light);
+        trace<<<count,paths>>>(s,samples,data,light);
+        save("data/train"+index+".bin",data,columns*count);
     } else return 1;
 }

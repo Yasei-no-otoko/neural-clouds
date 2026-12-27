@@ -122,7 +122,8 @@ void main(){
     float T=1., z=0.;
     vec3 sum=vec3(0.);
     vec3 sunColor=mix(vec3(1.,.831,.607),vec3(1.,.742,.487),dusk);
-    vec3 diffuse=mix(vec3(1.,.921,.797),vec3(.94,.79,.711),dusk);
+    vec3 diffuse=mix(vec3(1.,.901,.77),vec3(1.,.762,.545),dusk);
+    vec3 skylight=mix(vec3(.76,.86,1.12),vec3(.82,.837,.984),dusk);
     for(int i=0;i<176;i++){
         if(t>=end || T<.009)break;
         vec3 start=origin+t*rd;
@@ -140,7 +141,7 @@ void main(){
         a=textureLod(probes,p/size,0.);
         float tau=sunDepth(p,lightSeed);
         float direct=hg2*exp(-tau);
-        float bounce=0.;
+        vec2 bounce=vec2(0.);
 #ifdef NEURAL
         if(uv.x>=split){
             vec4 f0=vec4(1./(1.+tau),a.b,a.a,sat((a.r-.59)*4.));
@@ -149,7 +150,8 @@ void main(){
         }
 #endif
         vec3 ambient=mix(vec3(.005,.017,.058),vec3(.026,.037,.058),dusk);
-        vec3 source=ambient+sunColor*direct*.48+diffuse*bounce*.72;
+        vec3 source=ambient+sunColor*direct*.48;
+        source+=diffuse*bounce.x*.54+skylight*bounce.y*1.09;
         float opacity=1.-exp(-rho*stepSize*extinction);
         float w=T*opacity;
         sum+=source*w;
@@ -161,8 +163,8 @@ void main(){
     float cloudDist=z/max(.0001,alpha);
     vec3 clouds=sqrt(1.-exp(-1.48*sum/max(.0001,alpha)));
     float highlight=smoothstep(.49,.91,clouds.r);
-    clouds+=mix(vec3(-.054,-.014,.043),vec3(.054,.035,.019),highlight)*(1.-dusk);
-    clouds+=mix(vec3(-.062,-.043,-.01),vec3(.024,.018,.017),highlight)*dusk;
+    clouds+=mix(vec3(-.016,-.005,.019),vec3(.027,.022,.013),highlight)*(1.-dusk);
+    clouds+=mix(vec3(-.01,-.005,.018),vec3(.026,.021,.018),highlight)*dusk;
     vec3 fog=mix(vec3(.397,.588,.827),vec3(.753,.75,.772),dusk);
     fog=mix(fog,air,sat(cloudDist/22000.+.36*glow));
     clouds=mix(clouds,fog,1.-exp(-cloudDist*(.000052+.000039*smoothstep(2000.,16000.,cloudDist))));

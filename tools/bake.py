@@ -124,7 +124,7 @@ def distance(mask):
 dist = (distance(occupied) - distance(~occupied)) * 64.0
 dist -= np.sign(dist) * 32
 print("Cloud fraction", (rho > 0).mean(), "peak", rho.max(), flush=True)
-for i in [0, 1]:
+for i in range(4):
     subprocess.run([generator, "depth", str(i)], check=True)
     # Direct-light visibility is blurred at two scales to give the net context
     # about adjacent lit regions. No multi-bounce radiance is stored here.
@@ -146,7 +146,9 @@ for i in [0, 1]:
     # Constant values beyond the region queried by the shader compress well.
     aux[:, 2:, :, 1:][dist[:, 2:] < -620] = 0
     aux[..., 2:][dist < -180] = 0
-    np.rint(255 * aux.clip(0, 1)).astype(np.uint8).tofile(volumes / f"probes{i}.bin")
+    # Two extra sun elevations are for training the moving sunset only.
+    output = volumes if i < 2 else root
+    np.rint(255 * aux.clip(0, 1)).astype(np.uint8).tofile(output / f"probes{i}.bin")
     subprocess.run([generator, "trace", str(i)], check=True)
 for path in (
     volumes / f"{name}.bin" for name in ["cloud", "detail", "probes0", "probes1"]
