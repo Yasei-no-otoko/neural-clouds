@@ -87,5 +87,5 @@ for i in [0,1]:
     aux[...,2:][dist < -180] = 0
     np.rint(255*aux.clip(0,1)).astype(np.uint8).tofile(volumes/f'probes{i}.bin')
     subprocess.run([generator, "trace", str(i)], check=True)
-for path in volumes.glob('*.bin'):
+for path in (volumes / f'{name}.bin' for name in ['cloud','detail','probes0','probes1']):
     subprocess.run(["pigz", "-n", "-9", "-kf", path], check=True)
