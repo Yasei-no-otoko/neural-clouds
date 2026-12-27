@@ -47,7 +47,7 @@ for epoch in range(120):
         optimizer.zero_grad(set_to_none=True)
         # Give the smaller sky channel enough weight in the shaded zones.
         diff = model(features[idx]) - target[idx]
-        loss = (diff[:,0].square() + 2*diff[:,1].square()).mean()
+        loss = (diff[:, 0].square() + 2 * diff[:, 1].square()).mean()
         loss.backward()
         optimizer.step()
     if epoch % 5 == 4 or epoch == 0:
@@ -62,7 +62,11 @@ for k in range(15):
     mask = (pred >= k * 0.2) & (pred < (k + 1) * 0.2)
     if mask.any():
         metrics["means"].append(
-            [float(pred[mask].mean()), float(test[mask, 8:].sum(1).mean()), int(mask.sum())]
+            [
+                float(pred[mask].mean()),
+                float(test[mask, 8:].sum(1).mean()),
+                int(mask.sum()),
+            ]
         )
 Path("site/process/results.json").write_text(json.dumps(metrics, indent=2) + "\n")
 weights = [p.detach().cpu().numpy().copy() for p in model.parameters()]
@@ -90,7 +94,7 @@ for stage in range(2):
             lines.append(f"        + {mat} * {prev}{k}" + (");" if k else ""))
 w, b = weights[-2:]
 lines += [
-    f"    vec2 s = max(vec2(0.), {pack('vec2',b)}",
+    f"    vec2 s = max(vec2(0.), {pack('vec2', b)}",
     f"        + {pack('mat4x2', w[:, :4].T)} * b0",
     f"        + {pack('mat4x2', w[:, 4:].T)} * b1);",
     "    return s * s;",

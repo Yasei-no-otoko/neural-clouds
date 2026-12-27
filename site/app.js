@@ -11,6 +11,7 @@ const coarse = matchMedia('(pointer:coarse)').matches;
 const clock = (t) => '0:' + String(Math.floor(t)).padStart(2, '0');
 let playing = !reduced && !query.has('paused');
 let t = clamp(Number(query.get('t')) || 0, 0, duration);
+let replay = playing && query.has('replay') && t < duration ? shots[shotAt(t)] : null;
 let mode = 'tour',
   manual = query.has('compare') ? 0.5 : null,
   quality = 'auto',
@@ -54,6 +55,7 @@ document.addEventListener('pointerdown', (e) => {
   if (!e.target.closest('.panel,#scene,#settings')) panel();
 });
 function visible(show = true) {
+  if (show) replay = null;
   document.body.classList.toggle('clean', !show);
   for (const el of document.querySelectorAll('.chrome')) el.inert = !show;
   if (!show) panel();
@@ -206,6 +208,10 @@ const movement = 'wasdqe';
 window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const key = e.key.toLowerCase();
+  if (replay) {
+    visible();
+    if (key === 'h' || key === 'escape') return;
+  }
   if (key === 'escape') {
     visible();
     panel();
@@ -269,6 +275,7 @@ canvas.addEventListener(
   'wheel',
   (e) => {
     e.preventDefault();
+    if (replay) visible();
     zoom = clamp(zoom + e.deltaY * 0.028, -32, 24);
     $('recenter').hidden = false;
     play(false);
@@ -336,7 +343,14 @@ function animate(now) {
   const dt = lastStamp ? clamp((now - lastStamp) * 0.001, 0, 0.12) : 0;
   lastStamp = now;
   const running = playing && !seeking;
-  if (running) t = (t + dt * speed) % duration;
+  if (running) {
+    t += dt * (replay ? 0.5 : speed);
+    if (replay && t >= replay.end) {
+      t = replay.start + (t - replay.end);
+      reset = true;
+    }
+    t %= duration;
+  }
   if (shot !== shotAt(t)) setShot(shotAt(t));
   const stationary = !running && !dragging && !keys.size && !seeking;
   if (!stationary || stillFrames < 32) {
@@ -385,6 +399,7 @@ function showError(message) {
   canvas.hidden = $('dock').hidden = $('settings').hidden = $('wipe').hidden = true;
 }
 async function start() {
+  if (replay) visible(false);
   play(playing);
   setShot(shotAt(t));
   try {

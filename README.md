@@ -1,8 +1,8 @@
 # Fast Clouds
 
 A 30-second interactive WebGL 2 flight over a periodic cumulus field. The renderer estimates
-the first light scattering event analytically and evaluates a 153-parameter neural network
-for the indirect contribution at each occupied sample. This is an independent reconstruction
+the first light scattering event analytically and evaluates a 162-parameter neural network
+for bounced sunlight and diffuse sky and sea light at each occupied sample. This is an independent reconstruction
 of a public demonstration. The volume, camera paths, input features, network and color response
 were developed for this project.
 
@@ -16,6 +16,12 @@ least 384. The explainer at `/process/` works without WebGL.
 
 - Scrub the timeline, or click the shot name to jump. The wipe runs from 11.15 to 13.8 s.
 - `/?t=12.5&paused&compare` opens a fixed comparison.
+- `/?t=20` starts the sunset. For four seconds the camera stays still as the sun
+  drops from 46° to 11°. Scrub the timeline to move the shadows back and forth.
+- `/?t=20&replay` loops the shot at half speed with the controls hidden. Tap or
+  press Escape to resume the tour. Reduced motion keeps the usual paused view.
+- Auto adjusts ray spacing and resolution and can supersample up to 1.3× per axis
+  on desktop. High uses finer steps and up to 1.6× per axis with a 9.44 MP cap.
 - Drag to look around, scroll to zoom, and use **WASD** to move and **Q/E** to descend or climb.
 - **Space** toggles playback, **C** compares passes, **R** resets the view, **H** hides
   controls and **F** toggles fullscreen.
@@ -28,7 +34,9 @@ Source footage stays outside the site and never enters the training set.
 
 1. Set up `data/` on suitable storage. Install a CUDA toolkit with nvcc, GNU Make,
    pigz and Python with NumPy and SciPy. Run `make bake` on an NVIDIA GPU. This creates
-   the cloud, detail texture, two light volumes, slice and binary training data.
+   the cloud, detail texture, two runtime light volumes, two more training light
+   volumes, diagnostic slice and binary training data. Four sun directions each
+   get 70,000 training points and 4,000 validation points with 256 paths per point.
 2. Run `make train TRAIN_PYTHON=/path/to/python` in a PyTorch and NumPy environment.
    The weights and validation metrics in `site/network.glsl` and
    `site/process/results.json` are already in version control. Training again is necessary
@@ -45,19 +53,24 @@ node tools/browser.cjs "$BASE_URL" benchmark
 
 The validation job uses WebGL transform feedback to compare the exported network's mean
 absolute error to the PyTorch result over 16,000 held-out samples. The stills job renders
-the flight thumbnails and the matched comparison. The historical images `early.webp` and
+the flight thumbnails, matched comparison and sunset pair. The historical images `early.webp` and
 `revised.webp` in the development notes are preserved separately with the runtime assets.
 The benchmark needs EXT_disjoint_timer_query_webgl2 and writes a hardware-specific
-measurement to `site/process/benchmark.json`.
+measurement to `site/process/benchmark.json`. It compares the full neural and first-bounce
+shaders in one fixed view, then measures 120 different sun positions at 1080p and 4K.
 
 ## Implementation
 
 - `tools/bake.py` and `tools/cloud.cu` build the periodic field, distance estimates,
   sun-depth textures, multiscale visibility features and Monte Carlo paths.
-- `tools/train.py` trains an 8 → 8 → 8 → 1 MLP, folds standardization into the first
+- `tools/train.py` trains an 8 → 8 → 8 → 2 MLP, folds standardization into the first
   layer and emits column-major GLSL constants.
+- `site/sun.glsl` evaluates light transmission to the water surface and, during the
+  sunset, through the 3D field. `site/blur.glsl` computes two spatial averages of
+  transmission for the neural inputs. The other shots use baked 3D lighting.
 - `site/cloud.glsl` marches rays, evaluates the two lighting terms, and reprojects the
-  previous frame. `site/renderer.js` compiles separate direct and neural variants.
+  previous frame. `site/finish.glsl` resolves subpixel samples and spreads the brightest
+  highlights. `site/renderer.js` compiles separate direct and neural variants.
 - `site/flight.js` contains the shot paths. `site/app.js` handles navigation, scrubbing,
   input and resolution scaling. The browser has no runtime dependencies.
 

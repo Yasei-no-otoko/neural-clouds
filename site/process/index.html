@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b1929">
-  <meta name="description" content="A reconstruction of a neural cloud shader, from the density field and the Monte Carlo training paths to 153 learned values in WebGL 2.">
+  <meta name="description" content="How 162 learned values bring light into the shadows of a cloud, from tracing paths offline to rendering a moving sunset in WebGL 2.">
   <title>Lighting clouds with a tiny network · Fast Clouds</title>
   <link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
   <link rel="preload" href="../assets/inter.woff2" as="font" type="font/woff2" crossorigin>
@@ -45,6 +45,7 @@
           <a href="#direct">Direct sunlight</a>
           <a href="#paths">Training paths</a>
           <a href="#network">The network</a>
+          <a href="#sunset">A moving sun</a>
           <a href="#cost">Cost and limits</a>
         </nav>
         <div class="text">
@@ -65,7 +66,7 @@
 
           <section id="direct">
             <h2>How much sun reaches one point?</h2>
-            <p>The shader walks a ray from the camera into the scene. Wherever it finds cloud, it looks toward the sun. Over the first <strong>420 meters</strong>, it samples density five times, with closer spacing near the point. A single lookup gives the optical depth for the rest of the way to the sun.</p>
+            <p>The shader walks a ray from the camera into the scene. Wherever it finds cloud, it looks toward the sun. It divides the first <strong>420 meters</strong> into five intervals, with closer spacing near the point. One lookup gives the optical depth for the rest of the way to the sun.</p>
             <figure>
               <div class="instrument">
                 <div class="slice">
@@ -78,7 +79,7 @@
                   <label for="point">Clear air</label>
                 </div>
               </div>
-              <figcaption>Move the slider across a slice of the tower. The five gold dots sample nearby density. The dashed line continues into the precomputed sun depth.</figcaption>
+              <figcaption>Move the slider across a slice of the tower. The gold dots show one sample per interval. The dashed line continues into the precomputed sun depth.</figcaption>
             </figure>
             <p>Each stretch of dense cloud adds to a running total called <strong>optical depth</strong>, or τ. Beer’s law converts it to the fraction of light that survives, <span class="math">e<sup>−τ</sup></span>. At τ = 1, about 37% survives. At τ = 5, less than 1% does.</p>
             <p>Next, a dual-lobe Henyey–Greenstein function estimates how much of that light a droplet redirects toward the camera. One lobe strongly favors forward scattering. The other sends some light back. I added a small blue ambient term and distance haze to this first bounce. That gives the dark pass on the left.</p>
@@ -87,35 +88,37 @@
               <pre><code>phase = 0.9 HG(μ, 0.78) + 0.1 HG(μ, −0.24)
 τ = 0.072 Σ (density × segment length) + τfar
 direct = phase × exp(−τ)</code></pre>
-              <p>μ is the dot product of the view ray and the sun direction. The shader absorbs the usual 1 / (4π) normalization into the sun intensity. The five intervals grow quadratically. The live shader jitters the taps every frame. The diagram holds the jitter fixed so you can isolate position.</p>
+              <p>μ is the dot product of the view ray and the sun direction. The shader absorbs the usual 1 / (4π) normalization into the sun intensity. The five intervals grow quadratically. The shader jitters each sample every frame. In High and the top Auto setting, it pairs each sample with a second one mirrored across the middle of its interval. This reduces flicker at the edges of shadows. The diagram holds the jitter fixed so you can isolate position.</p>
             </details>
           </section>
 
           <section id="paths">
             <h2>Trace the light that took a longer route</h2>
             <p>Even when the straight line to the sun is blocked, a nearby sunlit tuft can bounce light into the shadow. That light can scatter again and again before it finally reaches the camera.</p>
-            <p>I used a CUDA path tracer to estimate this extra light offline. It picked <strong>280,000 points</strong> in the same volume, half with the sun high and half with it low. Each point got a viewing direction and <strong>64 random paths</strong>. That’s 17.92 million training paths.</p>
+            <p>I started with the author’s reported budget of 64 paths per point. At 14 seconds, the shaded folds still looked too dark. I had also limited each path to 96 collisions. In dense cloud that can end a walk before it finds a way out to the sky.</p>
+            <p>I ran the CUDA tracer again with longer walks and <strong>256 paths per point</strong>. I split <strong>280,000 points</strong> evenly across four sun directions and gave each point a viewing direction. That produced 71.68 million training paths, all traced offline.</p>
             <ol class="steps">
               <li><strong>Skip the direct contribution.</strong> Start at the sample and pick a new direction using the same scattering lobes. The browser already handles the straight path to the sun.</li>
               <li><strong>Follow a random walk.</strong> Travel a random distance, testing for collisions against the density. At each collision add the visible sunlight, attenuate the path and scatter again.</li>
-              <li><strong>Average the paths.</strong> Include a simple sky or ground contribution on escape. The mean gives one scalar target for the missing light at this point and view angle.</li>
+              <li><strong>Keep two averages.</strong> One counts sunlight collected at collisions. The other counts light from the sky or sea when a walk escapes. This lets the shader give them different colors.</li>
             </ol>
-            <p>These are noisy estimates. I used a sampled sun-depth grid, probabilistic termination after 25 collisions and a hard limit of 96. More paths and longer walks could give a cleaner reference, at a higher training cost.</p>
+            <p>I reduced absorption so each collision retains 99.96% of the light. After 64 collisions, each step has a 0.4% chance of ending the path. I increase the weight of surviving paths to compensate. A hard cap of 512 collisions and a sampled sun-depth grid still make this an approximation.</p>
             <a class="source" href="tracer.txt">Inspect the CUDA tracer ↗</a>
           </section>
 
           <section id="network">
-            <h2>Pack the result into 153 numbers</h2>
+            <h2>Pack the result into 162 numbers</h2>
             <p>The network is evaluated at occupied points <em>along</em> each ray. Two pixels can cross the same patch of cloud from different angles and receive different predictions. Eight inputs give the network a description of that patch.</p>
             <figure>
-              <div class="net"><svg id="diagram" viewBox="0 0 620 336" role="img" aria-label="Eight inputs connect through two hidden layers of eight neurons to a single prediction of indirect light."></svg></div>
-              <figcaption>Two layers of eight neurons use 72 parameters each, including biases. The final output uses nine more.</figcaption>
+              <div class="net"><svg id="diagram" viewBox="0 0 620 336" role="img" aria-label="Eight inputs connect through two layers of eight neurons to separate predictions for scattered sunlight and diffuse sky and sea light."></svg></div>
+              <figcaption>Each hidden layer uses 72 parameters, including biases. The two outputs use 18 more. “Sky” includes light reflected from the sea.</figcaption>
             </figure>
             <p>One of the author’s clues was distance from the cloud surface. I estimated it from the boundary of occupied cells. I also blurred sunlight visibility at two scales, 89 and 390 meters, to distinguish a shaded fold near a bright rim from a point deep inside a tower.</p>
-            <p>I trained the network for 120 passes over the samples, predicting the square root of the indirect light so that rare, bright paths had less influence. I exported the weights as GLSL constants. The browser evaluates small matrix products, squares the output and adds it to the first bounce. I tuned the color and intensity of each contribution separately, then added haze and a glow around the sun.</p>
+            <p>I trained for 120 passes through the samples. Predicting the square root of each contribution limits the influence of rare, bright paths. I gave the sky prediction twice the weight in the training loss because it matters most in shadow.</p>
+            <p>I exported the weights as GLSL constants. The browser evaluates small matrix products, squares both predictions, colors them and adds them to the first bounce. To bring out folds smaller than the lighting grid, I also sample the density overhead at 31, 80 and 164 meters. A thick overhang reduces the sky contribution.</p>
             <details>
               <summary>How close is this to the linked paper?</summary>
-              <p>In <a href="https://arxiv.org/abs/1709.05418">Deep Scattering</a> (Kallweit et al., 2017), a deeper network receives a hierarchy of density samples around each point and learns from many cloud examples. The shared idea is learning the light that arrives by multiple scattering. I used eight hand-picked features and trained on a single field with two sun directions. The paper doesn’t establish which architecture the original demo used.</p>
+              <p>In <a href="https://arxiv.org/abs/1709.05418">Deep Scattering</a> (Kallweit et al., 2017), a deeper network receives a hierarchy of density samples around each point and learns from many cloud examples. The shared idea is learning the light that arrives by multiple scattering. I used eight hand-picked features and trained on a single field with four sun directions. The paper doesn’t establish which architecture the original demo used.</p>
             </details>
             <div class="links">
               <a class="source" href="train.txt">Training code ↗</a>
@@ -124,21 +127,51 @@ direct = phase × exp(−τ)</code></pre>
             </div>
           </section>
 
+          <section id="sunset">
+            <h2>Watch the shadow climb</h2>
+            <p>In the reference, the cloud outlines stay still from 20 to 24 seconds. A patch of shade crosses the water, then rises up the cloud on the right. I’d originally flown the camera past a fixed sun. To get that moving shadow, I locked the camera and lowered the sun from 46° to 11° over four seconds.</p>
+            <div class="drafts">
+              <figure><img src="../volumes/high-sun.webp" width="1120" height="700" loading="lazy" alt="Two white cloud banks above the sea with distinct blue shadows on the water."><figcaption>20.0 s · High sun</figcaption></figure>
+              <figure><img src="../volumes/low-sun.webp" width="1120" height="700" loading="lazy" alt="The same clouds with golden edges and a broad shadow climbing the lower part of the right tower."><figcaption>23.9 s · Low sun</figcaption></figure>
+            </div>
+            <p>For the other shots I can store the sun depth in advance. Here the GPU traces toward the moving sun through each layer of a 3D grid. It also traces from sea level on a finer grid. The clouds and ocean now agree on what blocks the light. A pair of filters measures how much sunlight reaches the area around each point for the network.</p>
+            <p>The direct light and bounced sunlight turn gold together. The sky contribution stays cooler, so the folds hold their shape as the shadow passes. In the final shot I lift the camera over a crest and spread the brightest highlights into the surrounding haze.</p>
+            <div class="links">
+              <a class="source" href="../?t=20">Watch the sunset ↗</a>
+              <a class="source" href="../?t=20&amp;replay">Loop at half speed ↗</a>
+            </div>
+            <p class="fine">Tap the replay or press Escape to return to the full tour.</p>
+            <div class="links">
+              <a class="source" href="../sun.glsl">Shadow shader ↗</a>
+              <a class="source" href="../blur.glsl">Light filters ↗</a>
+            </div>
+          </section>
+
           <section id="cost">
             <h2>What does the network cost?</h2>
             <p>The network adds a little work to the first bounce. The saving comes from learning the expensive random walks ahead of time. During flight, the renderer also skips empty regions, stops behind opaque cloud and blends samples from recent frames.</p>
             <table>
-              <caption>GPU time per frame</caption>
-              <thead><tr><th>Lighting</th><th>Median</th><th>Extra cost</th></tr></thead>
+              <caption>GPU time at 12.5 seconds</caption>
+              <thead><tr><th>Lighting</th><th>Median</th><th>Change</th></tr></thead>
               <tbody>
-                <tr><th>First bounce</th><td id="base-time">0.225 ms</td><td>—</td></tr>
-                <tr><th>With network</th><td id="net-time">0.233 ms</td><td id="extra">+3.7%</td></tr>
+                <tr><th>First bounce</th><td id="base-time">0.746 ms</td><td>—</td></tr>
+                <tr><th>With network</th><td id="net-time">0.785 ms</td><td id="extra">+5.3%</td></tr>
               </tbody>
             </table>
-            <p class="fine">Measured in Chromium on an NVIDIA RTX 5090 at 1280 × 720. I froze the shot at 12.5 seconds, disabled adaptive resolution and timed 80 batches of 50 frames for each version, alternating the order. GPU queries cover the ray march and finishing pass. They exclude loading, browser UI and display refresh. <a href="benchmark.json">Raw timings ↗</a></p>
-            <p>The author estimated 5–15% overhead. This test covers one view on one desktop GPU. Performance changes with the number of cloudy pixels, the device and the resolution. I haven’t measured a physical phone or timed a full path-traced movie.</p>
-            <p>On <strong>16,000 additional points</strong> from the same field, the network’s mean absolute error was <span id="mae">0.271</span> in relative light units. A constant fill set to the training median scored <span id="constant">0.525</span>. These scores measure agreement with noisy path averages. They don’t measure how realistic the final colors look. <a href="results.json">Training results ↗</a></p>
-            <p>The trade-off is a fixed scene. The bank repeats every 12.288 km, the two lighting directions are baked in, and the shader draws the ocean and high wisps separately. Changing the cloud shapes or sun directions substantially would call for new light data and another training run.</p>
+            <p class="fine">Measured in Chromium on an NVIDIA RTX 5090 at 1280 × 720. I held the shot still, disabled adaptive resolution and timed 80 batches of 50 frames for each version, alternating the order. Both versions use the finer step size and paired light samples. The neural version also includes the three overhead samples.</p>
+            <p>The author estimated 5–15% overhead. My comparison covers one view on one desktop GPU. The sunset has a different cost because the renderer rebuilds the lighting grids every time the sun moves.</p>
+            <table>
+              <caption>GPU time during sunset</caption>
+              <thead><tr><th>Resolution</th><th>Median</th><th>95th percentile</th></tr></thead>
+              <tbody>
+                <tr><th>1920 × 1080</th><td id="sun-median-0">2.38 ms</td><td id="sun-p95-0">3.09 ms</td></tr>
+                <tr><th>3840 × 2160</th><td id="sun-median-1">4.28 ms</td><td id="sun-p95-1">5.01 ms</td></tr>
+              </tbody>
+            </table>
+            <p class="fine">I sampled 120 evenly spaced frames from 20 to 24 seconds at each resolution. The GPU timers include both shadow maps, light filtering, ray marching and the finishing pass. They exclude loading, browser UI and display refresh. <a href="benchmark.json">Raw timings ↗</a></p>
+            <p>Auto spends spare frame time on finer sampling. At a 1920 × 1080 viewport it settled at 2496 × 1404 internally, then filtered the image down to the screen. In a full flight, the browser reported 57–60 fps on this machine. High can sample up to 1.6 times the display resolution on each axis. I haven’t tested a physical phone.</p>
+            <p>On <strong>16,000 held-out points</strong> from the same field, the sum of the network’s two predictions had a mean absolute error of <span id="mae">0.290</span> in relative light units. A constant fill set to the training median scored <span id="constant">0.664</span>. These scores measure agreement with noisy path averages before color grading. The intermediate sun angles in the sunset still need visual checks. <a href="results.json">Training results ↗</a></p>
+            <p>The main limit is the fixed scene. The bank repeats every 12.288 km, and the shader draws the ocean and high wisps separately. A substantially different cloud field would need new light data and another training run.</p>
           </section>
         </div>
       </div>

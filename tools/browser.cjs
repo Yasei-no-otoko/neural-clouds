@@ -14,7 +14,7 @@ async function capture(page, file, time, split = 0, w = 1600, h = 904) {
       renderer.resize(w, h);
       for (let i = 0; i < 40; i++) {
         renderer.draw(flight.pathAt(time, w / h), {
-          step: 0.65,
+          step: 0.38,
           still: true,
           reset: i === 0,
           time,
@@ -38,14 +38,14 @@ async function benchmark() {
   const w = 1280,
     h = 720,
     time = 12.5,
-    step = 1;
+    step = 0.53;
   canvas.width = w;
   canvas.height = h;
   renderer.resize(w, h);
   const pose = flight.pathAt(time, w / h);
   const frame = (split, reset) => draw(pose, { time, step, split, reset });
   const wait = () => new Promise((r) => setTimeout(r, 8));
-  for (let i = 0; i < 60; i++) frame(i % 2, false);
+  for (let i = 0; i < 1200; i++) frame(i % 2, false);
   gl.finish();
   await wait();
   const measurements = [[], []];
@@ -75,6 +75,45 @@ async function benchmark() {
     return (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
   }
   const [neural, direct] = measurements.map(median);
+  // Time a moving sun separately. Each query includes both shadow maps,
+  // filtering, ray marching and resolve. Use a distinct light every frame.
+  async function sunset(w, h) {
+    canvas.width = w;
+    canvas.height = h;
+    renderer.resize(w, h);
+    const render = (t) => draw(flight.pathAt(t, w / h), { time: t, step, split: 0 });
+    for (let k = 0; k < 30; k++) render(20 + k / 30);
+    const measurementMs = [];
+    gl.getParameter(ext.GPU_DISJOINT_EXT);
+    for (let i = 0; i < 120; i += 10) {
+      const queries = [];
+      for (let j = 0; j < 10; j++) {
+        const query = gl.createQuery();
+        queries.push(query);
+        gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
+        render(20 + (i + j) / 30);
+        gl.endQuery(ext.TIME_ELAPSED_EXT);
+      }
+      gl.flush();
+      do {
+        await wait();
+      } while (!gl.getQueryParameter(queries.at(-1), gl.QUERY_RESULT_AVAILABLE));
+      if (gl.getParameter(ext.GPU_DISJOINT_EXT)) throw Error('Disjoint GPU timer');
+      for (const query of queries) {
+        measurementMs.push(gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6);
+        gl.deleteQuery(query);
+      }
+    }
+    if (gl.getError()) throw Error('WebGL error during sunset');
+    return {
+      w,
+      h,
+      step,
+      median: median(measurementMs),
+      p95: measurementMs.slice().sort((a, b) => a - b)[113],
+      measurementMs,
+    };
+  }
   return {
     gpu,
     browser: navigator.userAgent.match(/Chrome\/[\d.]+/)[0],
@@ -88,6 +127,7 @@ async function benchmark() {
     direct,
     overhead: 100 * (neural / direct - 1),
     measurementMs: { neural: measurements[0], direct: measurements[1] },
+    sunset: [await sunset(1920, 1080), await sunset(3840, 2160)],
   };
 }
 (async () => {
@@ -114,7 +154,9 @@ async function benchmark() {
       await capture(page, 'scatter', 12.5);
       await capture(page, 'single', 12.5, 1);
       await capture(page, 'water', 18, 0, 832, 468);
-      await capture(page, 'silver', 21, 0, 832, 468);
+      await capture(page, 'silver', 22.95, 0, 832, 468);
+      await capture(page, 'high-sun', 20, 0, 1120, 700);
+      await capture(page, 'low-sun', 23.9, 0, 1120, 700);
       await capture(page, 'crest', 29);
     } else if (job === 'validate') {
       await require('./validate.cjs')(page);

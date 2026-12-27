@@ -131,7 +131,10 @@ function network() {
   const h = compact ? 346 : 336;
   const width = compact ? 368 : 620;
   const y = (i) => h / 2 + (i - 3.5) * 32 + 6;
-  const center = h / 2 + 6;
+  const outputs = [
+    { name: 'Sun', y: h / 2 - 44, color: '#ffcf7e' },
+    { name: 'Sky', y: h / 2 + 56, color: '#92d3ff' },
+  ];
   svg.setAttribute('viewBox', '0 0 ' + width + ' ' + h);
   const tags = [];
   const add = (name, attrs, label = '') =>
@@ -157,16 +160,16 @@ function network() {
   title('Inputs', xs[0] - 41, 31);
   title(compact ? 'Layer 1' : 'Hidden layer 1', xs[1], 31);
   title(compact ? 'Layer 2' : 'Hidden layer 2', xs[2], 31);
-  title('Output', xs[3], 31);
+  title('Outputs', xs[3], 31);
   for (let layer = 0; layer < 3; layer++) {
     for (let j = 0; j < 8; j++) {
-      for (let k = 0; k < (layer === 2 ? 1 : 8); k++) {
+      for (let k = 0; k < (layer === 2 ? outputs.length : 8); k++) {
         add('line', {
           x1: xs[layer],
           y1: y(j),
           x2: xs[layer + 1],
-          y2: layer === 2 ? center : y(k),
-          stroke: layer === 2 ? '#ffcf7e90' : '#89bef44d',
+          y2: layer === 2 ? outputs[k].y : y(k),
+          stroke: layer === 2 ? outputs[k].color + '90' : '#89bef44d',
           'stroke-width': 1,
         });
       }
@@ -188,8 +191,10 @@ function network() {
         'stroke-width': 1.6,
       });
   }
-  add('circle', { cx: xs[3], cy: center, r: 8, fill: '#ffcf7e' });
-  title('Light', xs[3], center + 31);
+  for (const output of outputs) {
+    add('circle', { cx: xs[3], cy: output.y, r: 8, fill: output.color });
+    title(output.name, xs[3], output.y + 30);
+  }
   svg.innerHTML = tags.join('');
 }
 network();
@@ -199,7 +204,11 @@ fetch('benchmark.json')
   .then((b) => {
     $('base-time').textContent = b.direct.toFixed(3) + ' ms';
     $('net-time').textContent = b.neural.toFixed(3) + ' ms';
-    $('extra').textContent = '+' + b.overhead.toFixed(1) + '%';
+    $('extra').textContent = (b.overhead > 0 ? '+' : '') + b.overhead.toFixed(1) + '%';
+    for (const [i, test] of b.sunset.entries()) {
+      $('sun-median-' + i).textContent = test.median.toFixed(2) + ' ms';
+      $('sun-p95-' + i).textContent = test.p95.toFixed(2) + ' ms';
+    }
   });
 fetch('results.json')
   .then((r) => r.json())

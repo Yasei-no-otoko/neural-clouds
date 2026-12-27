@@ -37,7 +37,7 @@ module.exports = async function validate(page) {
     gl.useProgram(program);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    for (const i of [0, 1, 2, 3]) {
+    for (const i of [0, 1]) {
       gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 40, i * 16);
     }
