@@ -2,6 +2,8 @@
 /data
 /references/
 /site/volumes
+/*.zip
+/*.mp4
 
 # Tools and machine settings
 node_modules/
