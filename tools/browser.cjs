@@ -1,5 +1,5 @@
 // Run with Playwright installed and serve.mjs running. The first argument is
-// the site address. The optional second argument selects stills, validate or benchmark.
+// the site address. The optional second argument selects stills, validate, compare or benchmark.
 const { chromium } = require('playwright');
 const fs = require('node:fs');
 const address = process.argv[2];
@@ -85,13 +85,13 @@ async function benchmark() {
     for (let k = 0; k < 30; k++) render(20 + k / 30);
     const measurementMs = [];
     gl.getParameter(ext.GPU_DISJOINT_EXT);
-    for (let i = 0; i < 120; i += 10) {
+    for (let i = 0; i < 360; i += 10) {
       const queries = [];
       for (let j = 0; j < 10; j++) {
         const query = gl.createQuery();
         queries.push(query);
         gl.beginQuery(ext.TIME_ELAPSED_EXT, query);
-        render(20 + (i + j) / 30);
+        render(20 + ((i + j) % 120) / 30);
         gl.endQuery(ext.TIME_ELAPSED_EXT);
       }
       gl.flush();
@@ -109,8 +109,9 @@ async function benchmark() {
       w,
       h,
       step,
+      sweeps: 3,
       median: median(measurementMs),
-      p95: measurementMs.slice().sort((a, b) => a - b)[113],
+      p95: measurementMs.slice().sort((a, b) => a - b)[Math.ceil(0.95 * measurementMs.length) - 1],
       measurementMs,
     };
   }
@@ -144,12 +145,15 @@ async function benchmark() {
   try {
     const page = await browser.newPage();
     await page.goto(new URL('/network.glsl', address).href);
-    await page.evaluate(async () => {
+    await page.evaluate(async (offline) => {
       const canvas = document.createElement('canvas');
-      const renderer = await (await import('./renderer.js')).createRenderer(canvas);
+      const renderer = await (await import('./renderer.js')).createRenderer(canvas, offline);
       window.study = { canvas, renderer, flight: await import('./flight.js') };
-    });
-    if (job === 'stills') {
+    }, job === 'compare');
+    if (job === 'compare') {
+      const times = process.argv.slice(4).map(Number);
+      await require('./compare.cjs')(page, times.length ? times : [14, 18.5, 23.8, 26.6]);
+    } else if (job === 'stills') {
       await capture(page, 'passage', 0, 0, 1760, 1000);
       await capture(page, 'scatter', 12.5);
       await capture(page, 'single', 12.5, 1);

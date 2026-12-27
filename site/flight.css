@@ -428,6 +428,15 @@ legend {
   font-weight: 600;
   color: #fff;
 }
+.study {
+  display: inline-block;
+  font-size: 14px;
+  font-weight: 550;
+  padding-top: 14px;
+}
+.study:hover {
+  text-decoration: underline;
+}
 #stats {
   display: block;
   margin: 13px 0 -4px;

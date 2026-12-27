@@ -5,12 +5,24 @@ import { execFileSync } from 'node:child_process';
 import { pathAt } from '../site/flight.js';
 import { basis, sunlight } from '../site/renderer.js';
 const [width = 1152, batches = 2, ...times] = process.argv.slice(2).map(Number);
-const height=Math.round(width*9/16);
-mkdirSync('data/reference',{recursive:true});
-for (const t of times.length ? times : [14,18.5,23.8,26.6]) {
-  const p=pathAt(t,width/height);
-  console.time('render '+t);
-  execFileSync('data/bin/cloud', ['render','data/reference/'+t,width,height,batches,
-    ...p.origin,...basis(p),...(p.sun??sunlight[p.dusk])].map(String),{stdio:'inherit'});
-  console.timeEnd('render '+t);
+const height = Math.round((width * 9) / 16);
+mkdirSync('data/reference', { recursive: true });
+for (const t of times.length ? times : [14, 18.5, 23.8, 26.6]) {
+  const p = pathAt(t, width / height);
+  console.time('render ' + t);
+  execFileSync(
+    'data/bin/cloud',
+    [
+      'render',
+      'data/reference/' + t,
+      width,
+      height,
+      batches,
+      ...p.origin,
+      ...basis(p),
+      ...(p.sun ?? sunlight[p.dusk]),
+    ].map(String),
+    { stdio: 'inherit' }
+  );
+  console.timeEnd('render ' + t);
 }

@@ -126,11 +126,15 @@ function network() {
     'Altitude',
     'View to sun angle',
     'Sun elevation',
+    'Slope to sun',
+    'View-ray slope',
+    'Vertical slope',
+    'Local cover',
   ];
   const xs = compact ? [143, 213, 275, 340] : [182, 319, 450, 564];
-  const h = compact ? 346 : 336;
+  const h = compact ? 410 : 402;
   const width = compact ? 368 : 620;
-  const y = (i) => h / 2 + (i - 3.5) * 32 + 6;
+  const y = (i, layer = 0) => h / 2 + (layer === 0 ? (i - 5.5) * 28 : (i - 3.5) * 34) + 12;
   const outputs = [
     { name: 'Sun', y: h / 2 - 44, color: '#ffcf7e' },
     { name: 'Sky', y: h / 2 + 56, color: '#92d3ff' },
@@ -162,29 +166,29 @@ function network() {
   title(compact ? 'Layer 2' : 'Hidden layer 2', xs[2], 31);
   title('Outputs', xs[3], 31);
   for (let layer = 0; layer < 3; layer++) {
-    for (let j = 0; j < 8; j++) {
+    for (let j = 0; j < (layer === 0 ? labels.length : 8); j++) {
       for (let k = 0; k < (layer === 2 ? outputs.length : 8); k++) {
         add('line', {
           x1: xs[layer],
-          y1: y(j),
+          y1: y(j, layer),
           x2: xs[layer + 1],
-          y2: layer === 2 ? outputs[k].y : y(k),
+          y2: layer === 2 ? outputs[k].y : y(k, layer + 1),
           stroke: layer === 2 ? outputs[k].color + '90' : '#89bef44d',
           'stroke-width': 1,
         });
       }
     }
   }
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < labels.length; i++) {
     add(
       'text',
       { x: xs[0] - 16, y: y(i) + 4.8, 'font-size': compact ? 12.8 : 15, 'text-anchor': 'end' },
       labels[i]
     );
-    for (let l = 0; l < 3; l++)
+    for (let l = 0; l < (i < 8 ? 3 : 1); l++)
       add('circle', {
         cx: xs[l],
-        cy: y(i),
+        cy: y(i, l),
         r: compact ? 5 : 6,
         fill: l ? '#29557c' : '#b5dcff',
         stroke: '#b5dcff',

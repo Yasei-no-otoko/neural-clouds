@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1828">
+  <title>Neural vs. path traced · Fast Clouds</title>
+  <link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+  <link rel="preload" href="../assets/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../common.css">
+  <link rel="stylesheet" href="compare.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="../"><img src="../assets/mark.svg" alt="">Fast Clouds</a>
+    <nav><a href="../process/">How it works</a><a class="glass link" href="../">Back to flight ↗</a></nav>
+  </header>
+  <main>
+    <div class="intro">
+      <div>
+        <h1>What does the network miss?</h1>
+        <p>One camera, two ways to light the same cloud. Compare the WebGL shader with an offline render at 4,096 paths per cloudy pixel.</p>
+      </div>
+      <a id="live" href="../?t=14&amp;paused">Open this frame in 3D ↗</a>
+    </div>
+    <div class="toolbar">
+      <div id="scenes" role="group" aria-label="Camera view">
+        <button data-index="0" aria-pressed="true">Tower <small>14 s</small></button>
+        <button data-index="1">Open water <small>18.5 s</small></button>
+        <button data-index="2">Sunset <small>23.8 s</small></button>
+        <button data-index="3">Rim light <small>26.6 s</small></button>
+      </div>
+      <div class="tools">
+        <div id="modes" role="group" aria-label="Comparison display">
+          <button data-view="pair" aria-pressed="true">Side by side</button>
+          <button data-view="wipe">Wipe</button>
+          <button data-view="diff">Difference</button>
+        </div>
+        <button id="zoom" title="Cycle through 1×, 2× and 4× magnification">
+          <svg class="icon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.8"/><path d="M15 15l6 6m-11-14v6m-3-3h6"/></svg>
+          <span>1×</span>
+        </button>
+      </div>
+    </div>
+    <div id="stage" data-mode="pair" aria-busy="true">
+      <figure class="frame" id="first">
+        <canvas id="left" width="1152" height="648" aria-label="Real-time neural render"></canvas>
+        <figcaption id="leftTag">Neural</figcaption>
+        <span class="tag" id="wipeTag" hidden>Path traced</span>
+        <div id="wipe" hidden>
+          <span aria-hidden="true"><b>‹ ›</b></span>
+          <input type="range" id="divider" min="0" max="100" step=".1" value="50" aria-label="Share of neural render">
+        </div>
+      </figure>
+      <figure class="frame" id="second">
+        <canvas id="right" width="1152" height="648" aria-label="Offline path-traced render"></canvas>
+        <figcaption id="rightTag">Path traced</figcaption>
+      </figure>
+      <div id="loading" role="status">Loading matched frames…</div>
+    </div>
+    <div id="legend" hidden>
+      <span>Neural darker</span><i></i><span>Neural brighter</span>
+      <small>Full color at ±32 levels</small>
+    </div>
+    <div class="controls">
+      <label for="scope">Reference
+        <select id="scope">
+          <option value="full">All cloud lighting</option>
+          <option value="hybrid">Bounced light only</option>
+        </select>
+      </label>
+      <p id="hint">Use the zoom button to inspect small folds.</p>
+    </div>
+    <section class="analysis">
+      <div>
+        <h2 id="sceneTitle">The tower</h2>
+        <p id="finding"></p>
+        <p id="isolation"></p>
+      </div>
+      <div class="results">
+        <h2>Cloud pixel error <span>0–255</span></h2>
+        <dl aria-live="polite">
+          <div><dt>Mean absolute error</dt><dd id="mae">—</dd></div>
+          <div><dt>95th percentile</dt><dd id="p95">—</dd></div>
+          <div><dt>Beyond 8 km <small>mean</small></dt><dd id="far">—</dd></div>
+          <div><dt>Full trace noise <small>estimate</small></dt><dd id="noise">—</dd></div>
+        </dl>
+      </div>
+    </section>
+    <details>
+      <summary>How to read these numbers</summary>
+      <p>I captured a paused WebGL frame after 40 passes at 1152 × 648. The offline renderer uses the same camera, extinction, phase function, sun and cloud volume. It samples four subpixels, finds 16 depths along each ray in proportion to the probability of a first collision, then launches 64 random walks at each depth. A fully cloudy pixel gets 4,096 paths. Rays through empty sky need none.</p>
+      <p>The offline renderer takes 2 m camera steps in occupied regions and integrates sunlight every 6 m at each collision. It skips empty space and allows up to 4,096 collisions per walk. Both images use the same sky, ocean, haze, color response and bloom. This comparison tests cloud lighting. It can’t tell us whether the shared atmosphere looks like the real sky.</p>
+      <p>“Bounced light only” keeps WebGL’s first bounce, opacity and depth. It replaces the network’s integrated contribution with the traced indirect light, scaled to the live opacity. Small differences in how the two renderers sample a ray remain.</p>
+      <p>I count red, green and blue errors separately for pixels at least half covered by the traced cloud. A mean error of 5 means the average channel differs by five brightness levels. The 95th percentile is the threshold that covers 95% of those errors. The map shows signed changes in displayed brightness, so opposite changes in two colors can cancel out.</p>
+      <p>A finite trace still has grain. I split the random walks into two groups and compare one half to their combined result. This estimates noise from the walks, with the same camera samples and direct light in both. It doesn’t measure errors from finite step sizes, the collision cap or the shared sky approximation.</p>
+      <a href="../process/comparison.json">All measurements ↗</a>
+    </details>
+    <footer><span>Lossless frames</span><a id="downloadLive" download>Neural ↓</a><a id="downloadReference" download>Reference ↓</a><a href="../process/#reference">Read the experiment ↗</a></footer>
+  </main>
+  <script src="compare.js" type="module"></script>
+</body>
+</html>
