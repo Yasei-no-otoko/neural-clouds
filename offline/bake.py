@@ -118,6 +118,13 @@ np.asarray(puffs, np.float32).tofile(root / "puffs.bin")
 subprocess.run([generator, "density"], check=True)
 shape = (384, 128, 384)  # z, altitude, x
 rho = np.fromfile(volumes / "cloud.bin", np.uint8).reshape(shape)
+# Remove small unsupported fragments before computing any of the light
+# fields. A 64 m Gaussian radius spans two grid cells and wraps across seams.
+support = gaussian_filter(rho.astype(np.float32), 2.0, mode=("wrap", "nearest", "wrap"))
+weight = np.clip((support - 18.0) / 51.0, 0, 1)
+rho = np.rint(rho * weight * weight * (3 - 2 * weight)).astype(np.uint8)
+rho.tofile(volumes / "cloud.bin")
+del support, weight
 # Distance to occupied blocks, periodic across the two horizontal boundaries.
 occupied = rho.reshape(192, 2, 64, 2, 192, 2).max((1, 3, 5)) > 0
 pad = 20

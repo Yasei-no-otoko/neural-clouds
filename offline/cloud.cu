@@ -113,7 +113,7 @@ __global__ void density(unsigned char *out, Puff *puffs, int count) {
     V p = position(i), t = p * (1 / L);
     out[i] = 0;
     if (p.y < 395 || p.y > 3980) return;
-    V q = p + turbulence(t, 21) * 173 + turbulence(t, 45) * 58 + turbulence(t, 96) * 25;
+    V q = p + turbulence(t, 21) * 147 + turbulence(t, 45) * 41 + turbulence(t, 96) * 15;
     float d = -2000;
     for (int j = 0; j < count; j++) {
         Puff a = puffs[j];
@@ -125,22 +125,22 @@ __global__ void density(unsigned char *out, Puff *puffs, int count) {
         d = fmaxf(d, b) + 20 * blend * blend;
     }
     if (d < -420) return;
-    V w = t + turbulence(t, 63) * .0028f + turbulence(t, 128) * .0015f;
-    d += (0.48f - worley(w, 28)) * 345 + (0.50f - worley(w, 62)) * 220 +
-         (0.49f - worley(w, 132)) * 122 + (0.50f - worley(t, 250)) * 61;
-    d += 65 * noise(t, 26) + 35 * noise(t, 58) + 16 * noise(t, 127) + 9 * noise(t, 282);
+    V w = t + turbulence(t, 63) * .0019f + turbulence(t, 128) * .00085f;
+    d += (0.48f - worley(w, 28)) * 320 + (0.50f - worley(w, 62)) * 191 +
+         (0.49f - worley(w, 132)) * 97 + (0.50f - worley(t, 250)) * 42;
+    d += 43 * noise(t, 26) + 19 * noise(t, 58) + 10 * noise(t, 127) + 4 * noise(t, 282);
     d = fminf(d, p.y - 524.f + 110 * noise(t, 19) + 65 * noise(t, 55) + 25 * noise(t, 147));
     d = fminf(d, 3530.f - p.y + 58 * noise(t, 38) + 32 * noise(t, 140));
-    float rho = smooth(-58, 74, d) * (.82f + .15f * noise(t, 49) + .12f * noise(t, 13));
+    float rho = smooth(-68, 86, d) * (.82f + .15f * noise(t, 49) + .12f * noise(t, 13));
     out[i] = __saturatef(rho) * 255 + .5f;
 }
 
 __global__ void detail(unsigned char *out) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     V t = v(i % F + .5f, (i / F) % F + .5f, i / (F * F) + .5f) * (1.f / F);
-    V w = t + turbulence(t, 7) * .043f + turbulence(t, 16) * .023f;
-    float s = .55f + (worley(w, 6) - .52f) * .97f + (worley(w, 13) - .52f) * .70f +
-              (worley(t, 27) - .52f) * .32f + .17f * noise(w, 9) + .1f * noise(t, 37);
+    V w = t + turbulence(t, 7) * .029f + turbulence(t, 16) * .014f;
+    float s = .55f + (worley(w, 6) - .52f) * .83f + (worley(w, 13) - .52f) * .56f +
+              (worley(t, 27) - .52f) * .24f + .12f * noise(w, 9) + .071f * noise(t, 37);
     out[i] = __saturatef(s) * 255 + .5f;
 }
 
