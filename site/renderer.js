@@ -232,7 +232,7 @@ export async function createRenderer(canvas, offline = false) {
     throw new Error('This flight needs WebGL 2 with 384³ textures.');
   const shaders = Promise.all(
     ['cloud', 'network', 'finish', 'sun', 'blur'].map(async (name) =>
-      (await fetchChecked('./' + name + '.glsl')).text()
+      (await fetchChecked('./shaders/' + name + '.glsl')).text()
     )
   );
   const fields = Promise.all([

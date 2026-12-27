@@ -1,6 +1,14 @@
+# Local source material, computed volumes, training data and exports
 /data
 /references/
 /site/volumes
-.venv/
+
+# Tools and machine settings
 node_modules/
+.venv/
 __pycache__/
+.ruff_cache/
+.env
+.env.*
+.DS_Store
+*.log

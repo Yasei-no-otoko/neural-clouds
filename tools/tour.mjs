@@ -5,7 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, rename } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { chromium } from 'playwright';
+import { launchBrowser, renderPage } from './headless.mjs';
+import { tourFile } from './assets.mjs';
 import { duration } from '../site/flight.js';
 import { serveSite } from './site.mjs';
 
@@ -14,7 +15,8 @@ const width = 2160,
   fps = 60,
   samples = 24;
 const frames = duration * fps;
-const name = 'data/exports/fast-clouds-2160x3840-60';
+const output = 'data/exports/' + tourFile;
+const partial = output.replace('.mp4', '.part.mp4');
 await mkdir('data/exports', { recursive: true });
 const encoder = spawn(
   'ffmpeg',
@@ -54,7 +56,7 @@ const encoder = spawn(
     'bt709',
     '-movflags',
     '+faststart',
-    name + '.part.mp4',
+    partial,
   ],
   { stdio: ['pipe', 'ignore', 'inherit'] }
 );
@@ -85,71 +87,63 @@ const server = createServer((req, res) => {
 encoder.stdin.on('error', () => server.closeAllConnections());
 server.listen(0, '0.0.0.0');
 await once(server, 'listening');
-let browser;
+// Limit the lifetime of each WebGL context without interrupting the encoder.
+// All samples in one output frame use the same camera and simulation time.
+async function renderFrames({ width, height, fps, samples, start, end, token }) {
+  const { canvas, renderer, flight } = window.study;
+  const { pathAt, divider } = flight;
+  canvas.width = width;
+  canvas.height = height;
+  const { gl, resize, draw } = renderer;
+  if (gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height)
+    throw Error('WebGL could not allocate a full-size canvas');
+  resize(width, height);
+  const pixels = new Uint8Array(width * height * 4);
+  let pending;
+  for (let i = start; i < end; i++) {
+    // Promptly release the previous frames' 32 MiB Blobs in long renders.
+    if (i % 12 === 0) window.gc?.();
+    const time = i / fps;
+    const pose = pathAt(time, width / height);
+    const split = divider(time);
+    // Reset each frame to prevent trails at the wipe and at camera cuts.
+    for (let j = 0; j < samples; j++)
+      draw(pose, {
+        time,
+        split,
+        step: 0.38,
+        still: true,
+        reset: j === 0,
+        resolve: j === samples - 1,
+      });
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    if (gl.isContextLost() || gl.getError()) throw Error('Readback failed at frame ' + i);
+    // The Blob snapshots the pixels and keeps raw bytes out of the DevTools protocol.
+    if (pending && !(await pending).ok) throw Error('Encoder stopped at frame ' + (i - 1));
+    pending = fetch(token + '/' + i, { method: 'POST', body: new Blob([pixels]) });
+  }
+  if (!(await pending).ok) throw Error('Final frame failed');
+}
 try {
-  browser = await chromium.launch({
-    executablePath: process.env.CHROME,
-    args: [
-      '--js-flags=--expose-gc',
-      '--enable-gpu',
-      '--ignore-gpu-blocklist',
-      '--use-gl=angle',
-      '--use-angle=gl-egl',
-      '--ozone-platform=headless',
-    ],
-  });
-  const page = await browser.newPage();
-  page.on('requestfailed', (req) => console.error(req.method(), req.failure()));
-  page.on('console', (msg) => {
-    if (msg.text().includes('ERR_')) console.error(msg.text());
-  });
-  await page.goto('http://127.0.0.1:' + server.address().port + '/network.glsl');
-  await page.evaluate(
-    async ({ width, height, fps, samples, frames, token }) => {
-      const { createRenderer } = await import('./renderer.js');
-      const { pathAt, divider } = await import('./flight.js');
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const { gl, resize, draw } = await createRenderer(canvas);
-      if (gl.drawingBufferWidth !== width || gl.drawingBufferHeight !== height)
-        throw Error('WebGL could not allocate a full-size canvas');
-      resize(width, height);
-      const pixels = new Uint8Array(width * height * 4);
-      let pending;
-      for (let i = 0; i < frames; i++) {
-        // Promptly release the previous frames' 32 MiB Blobs in long renders.
-        if (i % 12 === 0) window.gc?.();
-        const time = i / fps;
-        const pose = pathAt(time, width / height);
-        const split = divider(time);
-        // Reset each frame to prevent trails at the wipe and at camera cuts.
-        for (let j = 0; j < samples; j++)
-          draw(pose, {
-            time,
-            split,
-            step: 0.38,
-            still: true,
-            reset: j === 0,
-            resolve: j === samples - 1,
-          });
-        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-        if (gl.isContextLost() || gl.getError()) throw Error('Readback failed at frame ' + i);
-        // The Blob snapshots the pixels and keeps raw bytes out of the DevTools protocol.
-        if (pending && !(await pending).ok) throw Error('Encoder stopped at frame ' + (i - 1));
-        pending = fetch(token + '/' + i, { method: 'POST', body: new Blob([pixels]) });
-      }
-      if (!(await pending).ok) throw Error('Final frame failed');
-    },
-    { width, height, fps, samples, frames, token }
-  );
+  const address = 'http://127.0.0.1:' + server.address().port;
+  const batch = 5 * fps;
+  for (let start = 0; start < frames; start += batch) {
+    const browser = await launchBrowser(['--js-flags=--expose-gc']);
+    try {
+      const page = await renderPage(browser, address);
+      const end = Math.min(start + batch, frames);
+      await page.evaluate(renderFrames, { width, height, fps, samples, start, end, token });
+      if (next !== end) throw Error('Frame count mismatch at ' + end);
+    } finally {
+      await browser.close();
+    }
+  }
   encoder.stdin.end();
   const [code] = await closed;
   if (code !== 0 || next !== frames) throw Error('Incomplete render');
-  await rename(name + '.part.mp4', name + '.mp4');
-  console.log('Saved ' + name + '.mp4');
+  await rename(partial, output);
+  console.log('Saved ' + output);
 } finally {
   encoder.stdin.destroy();
   server.close();
-  await browser?.close();
 }

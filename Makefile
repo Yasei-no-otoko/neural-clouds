@@ -1,13 +1,22 @@
 PYTHON ?= python3
 TRAIN_PYTHON ?= $(PYTHON)
-.PHONY: bake train
-bake: data/bin/cloud
-	test -L site/volumes || ln -s ../data/volumes site/volumes
-	$(PYTHON) tools/bake.py
-	$(PYTHON) tools/slice.py
-	pigz -n -9 -kf data/volumes/slice.bin
-data/bin/cloud: tools/cloud.cu tools/reference.cuh
+NVCC ?= nvcc
+CUDA_ARCH ?= native
+
+.PHONY: volumes bake train reference
+
+# The interactive demo uses only two sun directions and the shipped weights.
+volumes: BAKE_FLAGS := --volumes-only
+volumes bake: data/bin/cloud
+	$(PYTHON) offline/bake.py $(BAKE_FLAGS)
+	$(PYTHON) offline/slice.py
+
+data/bin/cloud: offline/cloud.cu offline/reference.cuh
 	mkdir -p data/bin
-	nvcc -O3 --use_fast_math -std=c++17 -arch=native $< -o $@
+	$(NVCC) -O3 --use_fast_math -std=c++17 -arch=$(CUDA_ARCH) $< -o $@
+
 train:
-	$(TRAIN_PYTHON) tools/train.py
+	$(TRAIN_PYTHON) offline/train.py
+
+reference: data/bin/cloud
+	node offline/reference.mjs

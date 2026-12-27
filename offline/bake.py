@@ -1,10 +1,19 @@
 """Build a periodic cumulus field, its light probes, and the training set."""
 
+import argparse
 import subprocess
 from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import distance_transform_edt, gaussian_filter
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "--volumes-only",
+    action="store_true",
+    help="Build only the runtime textures, skipping training and validation paths.",
+)
+args = parser.parse_args()
 
 root = Path("data")
 volumes = root / "volumes"
@@ -55,7 +64,7 @@ def bank(x, z, height, width, drift=0.22):
 
 
 # Leave a flyable channel between the two largest banks.
-for args in [
+for params in [
     (6520, 5300, 2620, 1210),
     (7510, 4260, 1130, 760),
     (5450, 4490, 1030, 620),
@@ -71,7 +80,7 @@ for args in [
     (10840, 10020, 950, 1020),
     (2900, 11600, 560, 590),
 ]:
-    bank(*args)
+    bank(*params)
 for _ in range(43):
     x, z = rng.uniform(0, 12288, 2)
     if 2700 < x < 7300 and z < 6900:
@@ -137,7 +146,7 @@ shape_info = np.stack([0.5 + nx, 0.5 + ny, 0.5 + nz, cover], axis=-1)
 shape_info[dist < -180] = 0
 np.rint(255 * shape_info.clip(0, 1)).astype(np.uint8).tofile(volumes / "shape.bin")
 
-for i in range(4):
+for i in range(2 if args.volumes_only else 4):
     subprocess.run([generator, "depth", str(i)], check=True)
     # Direct-light visibility is blurred at two scales to give the net context
     # about adjacent lit regions. No multi-bounce radiance is stored here.
@@ -162,10 +171,6 @@ for i in range(4):
     # Two extra sun elevations are for training the moving sunset only.
     output = volumes if i < 2 else root
     np.rint(255 * aux.clip(0, 1)).astype(np.uint8).tofile(output / f"probes{i}.bin")
-    subprocess.run([generator, "trace", str(i)], check=True)
-    subprocess.run([generator, "control", str(i)], check=True)
-for path in (
-    volumes / f"{name}.bin"
-    for name in ["cloud", "detail", "probes0", "probes1", "shape"]
-):
-    subprocess.run(["pigz", "-n", "-9", "-kf", path], check=True)
+    if not args.volumes_only:
+        subprocess.run([generator, "trace", str(i)], check=True)
+        subprocess.run([generator, "control", str(i)], check=True)

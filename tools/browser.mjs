@@ -1,7 +1,8 @@
-// Run with Playwright installed and serve.mjs running. The first argument is
-// the site address. The optional second argument selects stills, validate, compare or benchmark.
-const { chromium } = require('playwright');
-const fs = require('node:fs');
+// Render stills, check the network, build comparisons or time the WebGL passes.
+import fs from 'node:fs';
+import { launchBrowser, renderPage } from './headless.mjs';
+import compare from './compare.mjs';
+import validate from './validate.mjs';
 const address = process.argv[2];
 const job = process.argv[3] || 'stills';
 if (!address) throw Error('Specify a base URL for the running server.');
@@ -17,6 +18,7 @@ async function capture(page, file, time, split = 0, w = 1600, h = 904) {
           step: 0.38,
           still: true,
           reset: i === 0,
+          resolve: i === 39,
           time,
           split,
         });
@@ -131,45 +133,28 @@ async function benchmark() {
     sunset: [await sunset(1920, 1080), await sunset(3840, 2160)],
   };
 }
-(async () => {
-  const browser = await chromium.launch({
-    executablePath: process.env.CHROME,
-    args: [
-      '--enable-gpu',
-      '--ignore-gpu-blocklist',
-      '--use-gl=angle',
-      '--use-angle=gl-egl',
-      '--ozone-platform=headless',
-    ],
-  });
-  try {
-    const page = await browser.newPage();
-    await page.goto(new URL('/network.glsl', address).href);
-    await page.evaluate(async (offline) => {
-      const canvas = document.createElement('canvas');
-      const renderer = await (await import('./renderer.js')).createRenderer(canvas, offline);
-      window.study = { canvas, renderer, flight: await import('./flight.js') };
-    }, job === 'compare');
-    if (job === 'compare') {
-      const times = process.argv.slice(4).map(Number);
-      await require('./compare.cjs')(page, times.length ? times : [14, 18.5, 23.8, 26.6]);
-    } else if (job === 'stills') {
-      await capture(page, 'passage', 0, 0, 1760, 1000);
-      await capture(page, 'scatter', 12.5);
-      await capture(page, 'single', 12.5, 1);
-      await capture(page, 'water', 18, 0, 832, 468);
-      await capture(page, 'silver', 22.95, 0, 832, 468);
-      await capture(page, 'high-sun', 20, 0, 1120, 700);
-      await capture(page, 'low-sun', 23.9, 0, 1120, 700);
-      await capture(page, 'crest', 29);
-    } else if (job === 'validate') {
-      await require('./validate.cjs')(page);
-    } else if (job === 'benchmark') {
-      const timings = await page.evaluate(benchmark);
-      fs.writeFileSync('site/process/benchmark.json', JSON.stringify(timings, null, 2) + '\n');
-      console.log(timings);
-    } else throw Error('Unknown job');
-  } finally {
-    await browser.close();
-  }
-})();
+const browser = await launchBrowser();
+try {
+  const page = await renderPage(browser, address, job === 'compare');
+  if (job === 'compare') {
+    const times = process.argv.slice(4).map(Number);
+    await compare(page, times.length ? times : [14, 18.5, 23.8, 26.6]);
+  } else if (job === 'stills') {
+    await capture(page, 'passage', 0, 0, 1760, 1000);
+    await capture(page, 'scatter', 12.5);
+    await capture(page, 'single', 12.5, 1);
+    await capture(page, 'water', 18, 0, 832, 468);
+    await capture(page, 'silver', 22.95, 0, 832, 468);
+    await capture(page, 'high-sun', 20, 0, 1120, 700);
+    await capture(page, 'low-sun', 23.9, 0, 1120, 700);
+    await capture(page, 'crest', 29);
+  } else if (job === 'validate') {
+    await validate(page);
+  } else if (job === 'benchmark') {
+    const timings = await page.evaluate(benchmark);
+    fs.writeFileSync('site/process/benchmark.json', JSON.stringify(timings, null, 2) + '\n');
+    console.log(timings);
+  } else throw Error('Unknown job');
+} finally {
+  await browser.close();
+}

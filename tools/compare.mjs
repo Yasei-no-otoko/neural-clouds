@@ -1,7 +1,7 @@
 // Color the CUDA light integrals with the flight's actual sky, water, haze,
 // tone curve and finish shader. Read display bytes before lossless encoding.
-const fs = require('node:fs');
-const { execFileSync } = require('node:child_process');
+import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 const w = 1152,
   h = 648;
 const dir = 'data/reference/';
@@ -63,7 +63,7 @@ function measure(a, b, field, depth, range = [0, 30000]) {
   while (s + hist[p95] < n * 0.95) s += hist[p95++];
   return { pixels: n / 3, mae: abs / n, bias: bias / n, rmse: Math.sqrt(squared / n), p95 };
 }
-module.exports = async function compare(page, times) {
+export default async function compare(page, times) {
   const results = { width: w, height: h, shots: [] };
   for (const time of times) {
     const read = (suffix) => {
@@ -110,7 +110,14 @@ module.exports = async function compare(page, times) {
           }
           const pose = flight.pathAt(time, w / h);
           for (let i = 0; i < 40; i++)
-            renderer.draw(pose, { time, reference, reset: i === 0, still: true, step: 0.38 });
+            renderer.draw(pose, {
+              time,
+              reference,
+              reset: i === 0,
+              resolve: i === 39,
+              still: true,
+              step: 0.38,
+            });
           const bytes = new Uint8Array(w * h * 4);
           gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, bytes);
           if (gl.getError()) throw Error('Readback failed');
@@ -156,4 +163,4 @@ module.exports = async function compare(page, times) {
   for (const f of files) fs.copyFileSync(f, f.replace(dir, 'data/volumes/'));
   fs.writeFileSync(dir + 'measurements.json', JSON.stringify(results, null, 2) + '\n');
   if (times.length === 4) fs.copyFileSync(dir + 'measurements.json', 'site/process/comparison.json');
-};
+}

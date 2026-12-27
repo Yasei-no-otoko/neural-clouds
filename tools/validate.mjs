@@ -1,7 +1,7 @@
 // Evaluate the actual GLSL on all 16,000 held-out feature vectors. Transform
 // feedback reads float results without quantizing them to display colors.
-const fs = require('node:fs');
-module.exports = async function validate(page) {
+import fs from 'node:fs';
+export default async function validate(page) {
   const stats = JSON.parse(fs.readFileSync('site/process/results.json'));
   const test = Buffer.concat(
     [0, 1, 2, 3].map((i) => fs.readFileSync('data/train' + i + '.bin').subarray(70000 * 14 * 4))
@@ -11,7 +11,7 @@ module.exports = async function validate(page) {
     const { gl } = window.study.renderer;
     const data = new Float32Array(Uint8Array.from(atob(encoded), (s) => s.charCodeAt(0)).buffer);
     const N = data.length / 14;
-    const model = await (await fetch('./network.glsl')).text();
+    const model = await (await fetch('./shaders/network.glsl')).text();
     const program = gl.createProgram();
     function attach(type, text) {
       const shader = gl.createShader(type);
@@ -58,4 +58,4 @@ module.exports = async function validate(page) {
   console.log({ samples: stats.holdout, glslMAE: error, torchMAE: stats.mae });
   if (!Number.isFinite(error) || Math.abs(error - stats.mae) > 0.00001)
     throw Error('Export does not match training');
-};
+}
