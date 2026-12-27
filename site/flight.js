@@ -3,7 +3,7 @@ export const shots = [
   { name: 'Cloud passage', start: 0, end: 10, image: 'passage' },
   { name: 'Light scattering', start: 10, end: 15, image: 'scatter' },
   { name: 'Open water', start: 15, end: 20, image: 'water' },
-  { name: 'Silver lining', start: 20, end: 24, image: 'silver' },
+  { name: 'Sunset', start: 20, end: 24, image: 'silver' },
   { name: 'Last light', start: 24, end: 30, image: 'crest' },
 ];
 export const duration = shots.at(-1).end;
@@ -49,12 +49,12 @@ export function pathAt(t, aspect) {
     pitch = -28 + 19 * u;
     fov = 55;
   } else if (i === 3) {
-    x = mix(6610, 5700, u);
-    y = 1340 + 120 * u;
-    z = 180 + 540 * u;
-    yaw = 6 + 4 * u;
-    pitch = 7;
-    fov = 55;
+    x=4660;
+    y=1620;
+    z=-1230;
+    yaw=1;
+    pitch=2;
+    fov=53;
   } else {
     x = 6160 - 408 * u;
     y = 2490 + 1170 * u;
@@ -63,5 +63,12 @@ export function pathAt(t, aspect) {
     pitch = 14 - 9 * u;
     fov = 55;
   }
-  return { origin: [x, y, z], yaw, pitch, fov: fov + phone * 15, dusk: i >= 3 ? 1 : 0 };
+  const pose={ origin: [x, y, z], yaw, pitch, fov: fov + phone * 15, dusk: i===4?1:0 };
+  if(i===3){
+    const elevation = mix(47,7.5,u)*Math.PI/180;
+    const azimuth = mix(-84,-64,u)*Math.PI/180;
+    pose.sun=[Math.sin(azimuth)*Math.cos(elevation),Math.sin(elevation),Math.cos(azimuth)*Math.cos(elevation)];
+    pose.warmth=u**2.45;
+  }
+  return pose;
 }

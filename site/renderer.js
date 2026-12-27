@@ -30,7 +30,7 @@ function program(gl, fragmentSource) {
     uniforms[name] = gl.getUniformLocation(program, name);
   }
   gl.useProgram(program);
-  for (const [index, name] of ['field', 'fine', 'probes', 'noiseMap', 'history', 'frame'].entries()) {
+  for (const [index, name] of ['field', 'fine', 'probes', 'noiseMap', 'history', 'frame', 'sunVolume', 'seaShadow', 'sunBlur'].entries()) {
     if (uniforms[name]) gl.uniform1i(uniforms[name], index);
   }
   return { program, uniforms };
@@ -79,6 +79,77 @@ async function volume(gl, file, unit, w, h, d, rgba = false, repeatY = false) {
   return texture;
 }
 
+// Bake light only when its direction changes. The filters average
+// transmittance over successively wider neighborhoods for the neural inputs.
+function createSunMaps(gl, shader, blur) {
+  const buffer = gl.createFramebuffer();
+  const depth = setupTexture(gl, gl.TEXTURE_3D, 6, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+  const scratch = setupTexture(gl, gl.TEXTURE_3D, 9, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+  const filtered = setupTexture(gl, gl.TEXTURE_3D, 8, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+  const water = setupTexture(gl, gl.TEXTURE_2D, 7, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  let previous = '', layers = 0;
+  return function update(sun,moving,step) {
+    const nextLayers = step>1.1 ? 24 : step>.75 ? 48 : 64;
+    const key = [moving,nextLayers,...sun].join(',');
+    if(key===previous)return;
+    previous=key;
+    const width=nextLayers*3;
+    const sea=width*4;
+    if(layers!==nextLayers){
+      layers=nextLayers;
+      gl.activeTexture(gl.TEXTURE6);
+      gl.texImage3D(gl.TEXTURE_3D,0,gl.RG8,width,width,layers,0,gl.RG,gl.UNSIGNED_BYTE,null);
+      for (const unit of [8,9]){
+        gl.activeTexture(gl.TEXTURE0+unit);
+        gl.texImage3D(gl.TEXTURE_3D,0,gl.RG8,width/2,width/2,layers/2,0,gl.RG,gl.UNSIGNED_BYTE,null);
+      }
+      gl.activeTexture(gl.TEXTURE7);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,sea,sea,0,gl.RG,gl.UNSIGNED_BYTE,null);
+    }
+    const u=shader.uniforms;
+    gl.useProgram(shader.program);
+    gl.uniform3fv(u.sun,sun);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,buffer);
+    if(moving){
+      gl.viewport(0,0,width,width);
+      gl.uniform1f(u.extent,width);
+      gl.uniform1f(u.strideMeters, layers===64?38:layers===48?56:95);
+      for(let i=0;i<layers;i++){
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,depth,0,i);
+        gl.uniform1f(u.altitude,4096*(i+.5)/layers);
+        gl.drawArrays(gl.TRIANGLES,0,3);
+      }
+      gl.viewport(0,0,width/2,width/2);
+      gl.useProgram(blur.program);
+      const b=blur.uniforms;
+      gl.uniform1f(b.extent,width/2);
+      for(let axis=-1;axis<3;axis++){
+        gl.uniform1i(b.filterSource,axis===-1 ? 6 : axis%2===0 ? 9 : 8);
+        gl.uniform1i(b.axis,axis);
+        const target=axis%2===0?filtered:scratch;
+        for(let i=0;i<layers/2;i++){
+          gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,target,0,i);
+          gl.uniform1f(b.slice,(i+.5)*2/layers);
+          gl.drawArrays(gl.TRIANGLES,0,3);
+        }
+      }
+      gl.useProgram(shader.program);
+    }
+    gl.viewport(0,0,sea,sea);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,water,0);
+    gl.uniform1f(u.extent,sea);
+    gl.uniform1f(u.strideMeters, layers===64?32:layers===48?44:80);
+    gl.uniform1f(u.altitude,0);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.activeTexture(gl.TEXTURE7);
+    gl.generateMipmap(gl.TEXTURE_2D);
+  };
+}
+
 const rad = Math.PI / 180;
 export function basis({ yaw, pitch, fov }) {
   const a = yaw * rad,
@@ -112,7 +183,7 @@ export async function createRenderer(canvas) {
   if (!gl || gl.getParameter(gl.MAX_3D_TEXTURE_SIZE) < 384)
     throw new Error('This flight needs WebGL 2 with 384³ textures.');
   const shaders = Promise.all(
-    ['cloud', 'network', 'finish'].map(async (name) =>
+    ['cloud', 'network', 'finish', 'sun', 'blur'].map(async (name) =>
       (await fetchChecked('./' + name + '.glsl')).text()
     )
   );
@@ -122,7 +193,7 @@ export async function createRenderer(canvas) {
     volume(gl, 'probes0', 2, 192, 64, 192, true),
     volume(gl, 'probes1', 2, 192, 64, 192, true),
   ]);
-  const [cloud, network, finish] = await shaders;
+  const [cloud, network, finish, shadow, blur] = await shaders;
   const source = cloud.replace('// NETWORK', network);
   const neural = program(gl, source.replace('#version 300 es', '#version 300 es\n#define NEURAL'));
   const direct = program(gl, source);
@@ -136,6 +207,7 @@ export async function createRenderer(canvas) {
   setupTexture(gl, gl.TEXTURE_2D, 3, gl.REPEAT);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 256, 0, gl.RED, gl.UNSIGNED_BYTE, noise);
   const [, , day, evening] = await fields;
+  const updateLight = createSunMaps(gl, program(gl,shadow), program(gl,blur));
   const targets = [0, 1].map(() => ({
     buffer: gl.createFramebuffer(),
     texture: setupTexture(gl, gl.TEXTURE_2D, 4, gl.CLAMP_TO_EDGE),
@@ -162,6 +234,9 @@ export async function createRenderer(canvas) {
   function draw(pose, { split = 0, time = 0, step = 1, reset = false, still = false } = {}) {
     const { origin, dusk = 0 } = pose;
     const camera = basis(pose);
+    const sun=pose.sun ?? sunlight[dusk];
+    const moving=!!pose.sun;
+    updateLight(sun, moving, step);
     if (reset || dusk !== last?.dusk) last = null;
     if (!last) count = 0;
     const prev = last ?? { origin, camera, split };
@@ -181,7 +256,9 @@ export async function createRenderer(canvas) {
     gl.uniformMatrix3fv(u.previousCamera, false, prev.camera);
     gl.uniform3fv(u.origin, origin);
     gl.uniform3fv(u.previousOrigin, prev.origin);
-    gl.uniform3fv(u.sun, sunlight[dusk]);
+    gl.uniform3fv(u.sun, sun);
+    gl.uniform1i(u.moving, moving);
+    gl.uniform1f(u.warmth, pose.warmth ?? dusk);
     gl.uniform1f(u.dusk, dusk);
     gl.uniform1f(u.time, time);
     gl.uniform1f(u.split, split);

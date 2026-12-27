@@ -3,8 +3,10 @@ precision highp float;
 precision highp sampler3D;
 precision highp sampler2D;
 
-uniform sampler3D field, fine, probes;
-uniform sampler2D noiseMap, history;
+uniform sampler3D field, fine, probes, sunVolume, sunBlur;
+uniform sampler2D noiseMap, history, seaShadow;
+uniform bool moving;
+uniform float warmth;
 uniform vec2 resolution;
 uniform vec3 origin, previousOrigin;
 uniform mat3 camera, previousCamera;
@@ -52,9 +54,10 @@ vec3 sky(vec3 rd,float mu,vec3 air){
 }
 vec3 water(vec3 rd,float mu,vec3 air,float seaDist){
     vec2 p=origin.xz+rd.xz*seaDist;
-    vec3 q=vec3(p.x,64.,p.y);
-    float shade=textureLod(probes,q/size,0.).g;
-    float light=.49+.51*exp(-32.*shade*shade);
+    vec2 seaUV=p/size.xz;
+    float shade=textureLod(seaShadow,seaUV,1.05).g;
+    float penumbra=textureLod(seaShadow,seaUV,2.55).g;
+    float light=.42+.58*mix(shade,penumbra,.45);
     float range=exp(-seaDist*.000043);
     vec2 wind=vec2(time*.44,time*.16);
     vec2 uv=p*vec2(.087,.23);
@@ -85,7 +88,8 @@ float density(vec3 p){
     return sat(1.4*d-.84*r);
 }
 float sunDepth(vec3 p,float seed){
-    float tail=textureLod(probes,(p+sun*420.)/size,0.).g;
+    vec3 q=(p+sun*420.)/size;
+    float tail=moving ? textureLod(sunVolume,q.xzy,0.).r : textureLod(probes,q,0.).g;
     float tau=36.*tail*tail;
     // Five stratified taps. The shortest interval is nearest the scatterer.
     for(int i=0;i<5;i++){
@@ -124,6 +128,12 @@ void main(){
     vec3 sunColor=mix(vec3(1.,.831,.607),vec3(1.,.742,.487),dusk);
     vec3 diffuse=mix(vec3(1.,.901,.77),vec3(1.,.762,.545),dusk);
     vec3 skylight=mix(vec3(.76,.86,1.12),vec3(.82,.837,.984),dusk);
+    if(moving){
+        sunColor*=mix(vec3(1.),vec3(1.42,.82,.36),warmth);
+        diffuse*=mix(vec3(1.),vec3(1.42,.89,.48),warmth);
+        skylight*=mix(vec3(1.),vec3(1.08,.96,.87),warmth);
+        air+=vec3(.18,.015,-.18)*warmth;
+    }
     for(int i=0;i<176;i++){
         if(t>=end || T<.009)break;
         vec3 start=origin+t*rd;
@@ -144,6 +154,7 @@ void main(){
         vec2 bounce=vec2(0.);
 #ifdef NEURAL
         if(uv.x>=split){
+            if(moving) a.ba=textureLod(sunBlur,(p/size).xzy,0.).rg;
             vec4 f0=vec4(1./(1.+tau),a.b,a.a,sat((a.r-.59)*4.));
             vec4 f1=vec4(rho,p.y/size.y,angle,sun.y);
             bounce=indirect(f0,f1);
@@ -168,6 +179,7 @@ void main(){
     vec3 fog=mix(vec3(.397,.588,.827),vec3(.753,.75,.772),dusk);
     fog=mix(fog,air,sat(cloudDist/22000.+.36*glow));
     clouds=mix(clouds,fog,1.-exp(-cloudDist*(.000052+.000039*smoothstep(2000.,16000.,cloudDist))));
+    if(moving)clouds+=vec3(.094,.013,-.075)*warmth;
     vec3 rgb=mix(clouds,min(background,vec3(2.)),T);
     rgb+=vec3(1.,.817,.612)*pow(max(0.,mu),65.)*(.053+dusk*.043);
     float sunSpot=1.-smoothstep(.000028,.000054,2.-2.*mu);
