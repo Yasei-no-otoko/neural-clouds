@@ -7,6 +7,8 @@ import { assetsFile, grids, images, openingFile, projectFile, sources, tourFile 
 
 const root = new URL('../', import.meta.url);
 const downloads = new Set([tourFile, openingFile, projectFile, assetsFile]);
+// Keep previously shared links working where the original exports still exist.
+for (const file of [...downloads]) downloads.add(file.replace(/^neural-clouds/, 'fast-clouds'));
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css',

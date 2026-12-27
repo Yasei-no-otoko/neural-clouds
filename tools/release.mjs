@@ -8,7 +8,7 @@ import { assetsFile, grids, images, projectFile } from './assets.mjs';
 const exportsDir = resolve('data/exports');
 mkdirSync(exportsDir, { recursive: true });
 const work = mkdtempSync(join(exportsDir, '.release-'));
-const project = join(work, 'fast-clouds');
+const project = join(work, 'neural-clouds');
 const data = join(project, 'data');
 const volumes = join(data, 'volumes');
 
@@ -58,7 +58,7 @@ try {
   ]);
   if (tags.length) throw Error('Found location metadata in release assets');
 
-  archive(projectFile, work, ['fast-clouds']);
+  archive(projectFile, work, ['neural-clouds']);
   copy('LICENSE', join(data, 'LICENSE'));
   archive(assetsFile, data, ['volumes', 'LICENSE']);
   for (const name of [projectFile, assetsFile]) {

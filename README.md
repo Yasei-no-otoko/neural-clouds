@@ -1,21 +1,23 @@
-# Fast Clouds
+# Neural Clouds
 
-Fly through a field of cumulus clouds in WebGL 2. The flight opens with a slow
-pan past a backlit cloud. At five seconds the camera enters a corridor between
-two cloud banks. At ten seconds the tour shows what sunlight looks like after
-a single bounce. A wipe reveals how much light a
-194-parameter neural network adds to the shadows. At twenty seconds, the camera
-holds still while the sun sets and the cloud shadows cross the water.
+Fly through cumulus clouds in WebGL 2 and see how a **194-parameter neural
+network** lights the shadows. The shader computes the first bounce of sunlight
+directly. The network estimates the light scattered by subsequent bounces at
+each sample along the camera ray. I trained it on Monte Carlo paths through
+this particular cloud field.
 
-The model estimates multiple scattering at points along each camera ray. It was
-trained on Monte Carlo paths in this particular cloud field. The cloud shapes
-stay fixed as the camera and light move.
+The 30-second flight starts with a low sun reflecting off the ocean. At
+10 seconds the camera cuts to direct lighting. A white line then sweeps across
+the scene to reveal multiple scattering. At 20 seconds the camera holds still
+as the setting sun casts long shadows across the ocean. The demo includes an
+illustrated walkthrough and four comparisons with offline path traces.
 
 ## Run the demo
 
-Use Node.js 20 or newer. The **fast-clouds.zip** release includes the source,
-trained network, six binary grids and all 25 images. Unzip it, open the
-`fast-clouds` directory and run the server.
+**[Download the runnable demo](https://github.com/kylemcdonald/neural-clouds/releases/latest/download/neural-clouds.zip)**
+and unzip it. This bundle includes the source, trained network, six binary
+grids and all 25 images. With Node.js 20 or newer, open the `neural-clouds`
+directory and run the server.
 
 ```sh
 node serve.mjs
@@ -26,12 +28,13 @@ IPv4 interfaces. Set `PORT` to change the port. Playback uses
 only the bundled files and requires WebGL 2 with a maximum 3D texture dimension
 of at least 384. The two companion pages also work without WebGL.
 
-**Starting from a Git checkout?** Extract **fast-clouds-assets.zip** into
-`data/` before starting the server. The resulting path for the main grid
-should be `data/volumes/cloud.bin`.
+**Starting from a Git checkout?** The Git repository and GitHub’s automatic
+source archives omit the generated volumes. Download the
+[runtime assets](https://github.com/kylemcdonald/neural-clouds/releases/latest/download/neural-clouds-assets.zip)
+into the project directory, then run the following commands.
 
 ```sh
-unzip fast-clouds-assets.zip -d data
+unzip neural-clouds-assets.zip -d data
 node serve.mjs
 ```
 
@@ -71,14 +74,14 @@ npm run tour
 ```
 
 The command starts its own temporary server and writes
-`data/exports/fast-clouds-2160x3840-60.mp4`. It renders 1,800 distinct frames
+`data/exports/neural-clouds-2160x3840-60.mp4`. It renders 1,800 distinct frames
 at exact 1/60-second intervals with 24 samples per frame. The silent H.264
 video uses the portrait camera path. A six-pixel white line moves from right
 to left during the lighting wipe (11.15–13.80 seconds). Controls and labels
 are hidden throughout.
 
 Use `npm run tour -- --opening` to render only the first five seconds to
-`data/exports/fast-clouds-first-light-2160x3840-60.mp4`. This leaves the
+`data/exports/neural-clouds-first-light-2160x3840-60.mp4`. This leaves the
 full-length export in place.
 
 ## Source map
@@ -113,5 +116,5 @@ The geometry, camera paths, training data and learned weights were created
 for this project. Related research includes
 [Deep Scattering](https://arxiv.org/abs/1709.05418) by Kallweit et al. (2017).
 
-Fast Clouds is released under the [MIT License](LICENSE). The bundled Inter font
+Neural Clouds is released under the [MIT License](LICENSE). The bundled Inter font
 retains its [SIL Open Font License 1.1](site/assets/inter-license.txt).

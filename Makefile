@@ -5,7 +5,7 @@ CUDA_ARCH ?= native
 
 .PHONY: volumes bake train reference
 
-# The interactive demo uses only two sun directions and the shipped weights.
+# Bake two static sun directions. The browser builds the dawn and sunset shadow maps.
 volumes: BAKE_FLAGS := --volumes-only
 volumes bake: data/bin/cloud
 	$(PYTHON) offline/bake.py $(BAKE_FLAGS)

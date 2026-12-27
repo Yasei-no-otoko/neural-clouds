@@ -1,5 +1,5 @@
 {
-  "name": "fast-clouds",
+  "name": "neural-clouds",
   "description": "A WebGL 2 cloud flight with neural multiple scattering",
   "private": true,
   "type": "module",

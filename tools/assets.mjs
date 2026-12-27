@@ -32,7 +32,7 @@ export const images = new Set([
   ),
 ]);
 
-export const tourFile = 'fast-clouds-2160x3840-60.mp4';
-export const openingFile = 'fast-clouds-first-light-2160x3840-60.mp4';
-export const projectFile = 'fast-clouds.zip';
-export const assetsFile = 'fast-clouds-assets.zip';
+export const tourFile = 'neural-clouds-2160x3840-60.mp4';
+export const openingFile = 'neural-clouds-first-light-2160x3840-60.mp4';
+export const projectFile = 'neural-clouds.zip';
+export const assetsFile = 'neural-clouds-assets.zip';
