@@ -23,7 +23,7 @@ let shot = -1,
 let frames = 0,
   statsStart = 0,
   lastRate = 0,
-  autoLimit = coarse ? 480000 : 1400000;
+  autoLimit = coarse ? 590000 : 2800000;
 let renderWidth = 0,
   renderHeight = 0,
   dragging = false,
@@ -297,15 +297,17 @@ function currentPose(dt) {
 }
 function resolution() {
   const pixels = innerWidth * innerHeight;
-  const ratio = Math.min(devicePixelRatio, Math.sqrt(4000000 / pixels));
+  const ratio = Math.min(devicePixelRatio, Math.sqrt(8847360 / pixels));
   const w = Math.round(innerWidth * ratio),
     h = Math.round(innerHeight * ratio);
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;
   }
-  const limit = quality === 'high' ? 3600000 : quality === 'eco' ? 300000 : autoLimit;
-  const scale = Math.min(ratio, Math.sqrt(limit / pixels));
+  const limit = quality === 'high' ? 9437184 : quality === 'eco' ? 320000 : autoLimit;
+  // At native resolution spend excess GPU time on subpixel detail.
+  const samples = quality === 'high' ? 1.6 : quality === 'auto' && !coarse ? 1.3 : 1;
+  const scale = Math.min(ratio * samples, Math.sqrt(limit / pixels));
   renderWidth = Math.max(1, Math.round(innerWidth * scale));
   renderHeight = Math.max(1, Math.round(innerHeight * scale));
   renderer.resize(renderWidth, renderHeight);
@@ -316,8 +318,8 @@ function updateRate(now, running) {
   if (now - statsStart >= 850) {
     lastRate = (frames * 1000) / (now - statsStart);
     if (quality === 'auto' && running && !seeking) {
-      if (lastRate < 28) autoLimit = Math.max(78000, autoLimit * 0.65);
-      else if (lastRate > 52) autoLimit = Math.min(coarse ? 990000 : 2200000, autoLimit * 1.18);
+      if (lastRate < 37) autoLimit = Math.max(78000, autoLimit * 0.63);
+      else if (lastRate > 52) autoLimit = Math.min(coarse ? 2900000 : 8847360, autoLimit * 1.27);
     }
     statsStart = now;
     frames = 0;
@@ -344,7 +346,18 @@ function animate(now) {
     const split = splitPosition();
     updateUI(split);
     resolution();
-    const step = quality === 'high' ? 0.72 : quality === 'eco' ? 1.6 : autoLimit < 360000 ? 1.35 : 1;
+    const step =
+      quality === 'high'
+        ? 0.38
+        : quality === 'eco'
+          ? 1.5
+          : autoLimit < 390000
+            ? 1.4
+            : autoLimit < 1100000
+              ? 1
+              : autoLimit < 2300000
+                ? 0.77
+                : 0.53;
     renderer.draw(pose, { time: t, split, step, reset, still: stationary });
     reset = false;
     updateRate(now, running);

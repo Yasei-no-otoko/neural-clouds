@@ -30,7 +30,17 @@ function program(gl, fragmentSource) {
     uniforms[name] = gl.getUniformLocation(program, name);
   }
   gl.useProgram(program);
-  for (const [index, name] of ['field', 'fine', 'probes', 'noiseMap', 'history', 'frame', 'sunVolume', 'seaShadow', 'sunBlur'].entries()) {
+  for (const [index, name] of [
+    'field',
+    'fine',
+    'probes',
+    'noiseMap',
+    'history',
+    'frame',
+    'sunVolume',
+    'seaShadow',
+    'sunBlur',
+  ].entries()) {
     if (uniforms[name]) gl.uniform1i(uniforms[name], index);
   }
   return { program, uniforms };
@@ -91,60 +101,72 @@ function createSunMaps(gl, shader, blur) {
   gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
   const water = setupTexture(gl, gl.TEXTURE_2D, 7, gl.REPEAT);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-  let previous = '', layers = 0;
-  return function update(sun,moving,step) {
-    const nextLayers = step>1.1 ? 24 : step>.75 ? 48 : 64;
-    const key = [moving,nextLayers,...sun].join(',');
-    if(key===previous)return;
-    previous=key;
-    const width=nextLayers*3;
-    const sea=width*4;
-    if(layers!==nextLayers){
-      layers=nextLayers;
+  let previous = '',
+    layers = 0;
+  return function update(sun, moving, step) {
+    const nextLayers = step > 1.1 ? 24 : step > 0.75 ? 48 : 64;
+    const key = [moving, nextLayers, ...sun].join(',');
+    if (key === previous) return;
+    previous = key;
+    const width = nextLayers * 3;
+    const sea = width * 4;
+    if (layers !== nextLayers) {
+      layers = nextLayers;
       gl.activeTexture(gl.TEXTURE6);
-      gl.texImage3D(gl.TEXTURE_3D,0,gl.RG8,width,width,layers,0,gl.RG,gl.UNSIGNED_BYTE,null);
-      for (const unit of [8,9]){
-        gl.activeTexture(gl.TEXTURE0+unit);
-        gl.texImage3D(gl.TEXTURE_3D,0,gl.RG8,width/2,width/2,layers/2,0,gl.RG,gl.UNSIGNED_BYTE,null);
+      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RG8, width, width, layers, 0, gl.RG, gl.UNSIGNED_BYTE, null);
+      for (const unit of [8, 9]) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.texImage3D(
+          gl.TEXTURE_3D,
+          0,
+          gl.RG8,
+          width / 2,
+          width / 2,
+          layers / 2,
+          0,
+          gl.RG,
+          gl.UNSIGNED_BYTE,
+          null
+        );
       }
       gl.activeTexture(gl.TEXTURE7);
-      gl.texImage2D(gl.TEXTURE_2D,0,gl.RG8,sea,sea,0,gl.RG,gl.UNSIGNED_BYTE,null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, sea, sea, 0, gl.RG, gl.UNSIGNED_BYTE, null);
     }
-    const u=shader.uniforms;
+    const u = shader.uniforms;
     gl.useProgram(shader.program);
-    gl.uniform3fv(u.sun,sun);
-    gl.bindFramebuffer(gl.FRAMEBUFFER,buffer);
-    if(moving){
-      gl.viewport(0,0,width,width);
-      gl.uniform1f(u.extent,width);
-      gl.uniform1f(u.strideMeters, layers===64?38:layers===48?56:95);
-      for(let i=0;i<layers;i++){
-        gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,depth,0,i);
-        gl.uniform1f(u.altitude,4096*(i+.5)/layers);
-        gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.uniform3fv(u.sun, sun);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
+    if (moving) {
+      gl.viewport(0, 0, width, width);
+      gl.uniform1f(u.extent, width);
+      gl.uniform1f(u.strideMeters, layers === 64 ? 38 : layers === 48 ? 56 : 95);
+      for (let i = 0; i < layers; i++) {
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, depth, 0, i);
+        gl.uniform1f(u.altitude, (4096 * (i + 0.5)) / layers);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
-      gl.viewport(0,0,width/2,width/2);
+      gl.viewport(0, 0, width / 2, width / 2);
       gl.useProgram(blur.program);
-      const b=blur.uniforms;
-      gl.uniform1f(b.extent,width/2);
-      for(let axis=-1;axis<3;axis++){
-        gl.uniform1i(b.filterSource,axis===-1 ? 6 : axis%2===0 ? 9 : 8);
-        gl.uniform1i(b.axis,axis);
-        const target=axis%2===0?filtered:scratch;
-        for(let i=0;i<layers/2;i++){
-          gl.framebufferTextureLayer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,target,0,i);
-          gl.uniform1f(b.slice,(i+.5)*2/layers);
-          gl.drawArrays(gl.TRIANGLES,0,3);
+      const b = blur.uniforms;
+      gl.uniform1f(b.extent, width / 2);
+      for (let axis = -1; axis < 3; axis++) {
+        gl.uniform1i(b.filterSource, axis === -1 ? 6 : axis % 2 === 0 ? 9 : 8);
+        gl.uniform1i(b.axis, axis);
+        const target = axis % 2 === 0 ? filtered : scratch;
+        for (let i = 0; i < layers / 2; i++) {
+          gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, target, 0, i);
+          gl.uniform1f(b.slice, ((i + 0.5) * 2) / layers);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
         }
       }
       gl.useProgram(shader.program);
     }
-    gl.viewport(0,0,sea,sea);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,water,0);
-    gl.uniform1f(u.extent,sea);
-    gl.uniform1f(u.strideMeters, layers===64?32:layers===48?44:80);
-    gl.uniform1f(u.altitude,0);
-    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.viewport(0, 0, sea, sea);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, water, 0);
+    gl.uniform1f(u.extent, sea);
+    gl.uniform1f(u.strideMeters, layers === 64 ? 32 : layers === 48 ? 44 : 80);
+    gl.uniform1f(u.altitude, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.activeTexture(gl.TEXTURE7);
     gl.generateMipmap(gl.TEXTURE_2D);
   };
@@ -207,7 +229,10 @@ export async function createRenderer(canvas) {
   setupTexture(gl, gl.TEXTURE_2D, 3, gl.REPEAT);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 256, 0, gl.RED, gl.UNSIGNED_BYTE, noise);
   const [, , day, evening] = await fields;
-  const updateLight = createSunMaps(gl, program(gl,shadow), program(gl,blur));
+  const updateLight = createSunMaps(gl, program(gl, shadow), program(gl, blur));
+  // Keep bright glints and the running average in floating point where available.
+  const half =
+    gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float');
   const targets = [0, 1].map(() => ({
     buffer: gl.createFramebuffer(),
     texture: setupTexture(gl, gl.TEXTURE_2D, 4, gl.CLAMP_TO_EDGE),
@@ -224,18 +249,30 @@ export async function createRenderer(canvas) {
     gl.activeTexture(gl.TEXTURE4);
     for (const target of targets) {
       gl.bindTexture(gl.TEXTURE_2D, target.texture);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        half ? gl.RGBA16F : gl.RGBA8,
+        w,
+        h,
+        0,
+        gl.RGBA,
+        half ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE,
+        null
+      );
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.generateMipmap(gl.TEXTURE_2D);
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.buffer);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.texture, 0);
       if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
         throw new Error('Could not allocate render targets.');
     }
   }
-  function draw(pose, { split = 0, time = 0, step = 1, reset = false, still = false } = {}) {
+  function draw(pose, { split = 0, time = 0, step = 0.53, reset = false, still = false } = {}) {
     const { origin, dusk = 0 } = pose;
     const camera = basis(pose);
-    const sun=pose.sun ?? sunlight[dusk];
-    const moving=!!pose.sun;
+    const sun = pose.sun ?? sunlight[dusk];
+    const moving = !!pose.sun;
     updateLight(sun, moving, step);
     if (reset || dusk !== last?.dusk) last = null;
     if (!last) count = 0;
@@ -265,12 +302,19 @@ export async function createRenderer(canvas) {
     gl.uniform1f(u.oldSplit, prev.split);
     gl.uniform1f(u.stepScale, step);
     gl.uniform1f(u.jitter, (count * 0.61803398875) % 1);
-    gl.uniform1f(u.reuse, Math.min(count / (count + 1), still ? 0.95 : 0.8));
+    gl.uniform2f(
+      u.offset,
+      (((count + 0.5) * 0.754877666) % 1) - 0.5,
+      (((count + 0.5) * 0.569840296) % 1) - 0.5
+    );
+    gl.uniform1f(u.reuse, Math.min(count / (count + 1), still ? 0.96 : moving ? 0.68 : 0.76));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.useProgram(output.program);
     gl.activeTexture(gl.TEXTURE5);
     gl.bindTexture(gl.TEXTURE_2D, write.texture);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.uniform1f(output.uniforms.warmth, pose.warmth ?? dusk);
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.uniform2f(output.uniforms.displaySize, canvas.width, canvas.height);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

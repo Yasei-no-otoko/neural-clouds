@@ -49,12 +49,13 @@ export function pathAt(t, aspect) {
     pitch = -28 + 19 * u;
     fov = 55;
   } else if (i === 3) {
-    x=4660;
-    y=1620;
-    z=-1230;
-    yaw=1;
-    pitch=2;
-    fov=53;
+    // Lock the camera. Parallax would disguise the travel of the shadows.
+    x = 4430;
+    y = 1770 + 95 * phone;
+    z = -1540;
+    yaw = 3 + 1.7 * phone;
+    pitch = 2 + 2.6 * phone;
+    fov = 47 + 10 * phone;
   } else {
     x = 6160 - 408 * u;
     y = 2490 + 1170 * u;
@@ -63,12 +64,16 @@ export function pathAt(t, aspect) {
     pitch = 14 - 9 * u;
     fov = 55;
   }
-  const pose={ origin: [x, y, z], yaw, pitch, fov: fov + phone * 15, dusk: i===4?1:0 };
-  if(i===3){
-    const elevation = mix(47,7.5,u)*Math.PI/180;
-    const azimuth = mix(-84,-64,u)*Math.PI/180;
-    pose.sun=[Math.sin(azimuth)*Math.cos(elevation),Math.sin(elevation),Math.cos(azimuth)*Math.cos(elevation)];
-    pose.warmth=u**2.45;
+  const pose = { origin: [x, y, z], yaw, pitch, fov: fov + phone * 15, dusk: i === 4 ? 1 : 0 };
+  if (i === 3) {
+    const elevation = (mix(46, 11, u) * Math.PI) / 180;
+    const azimuth = (mix(-116, -97, u) * Math.PI) / 180;
+    pose.sun = [
+      Math.sin(azimuth) * Math.cos(elevation),
+      Math.sin(elevation),
+      Math.cos(azimuth) * Math.cos(elevation),
+    ];
+    pose.warmth = u ** 2.55;
   }
   return pose;
 }
