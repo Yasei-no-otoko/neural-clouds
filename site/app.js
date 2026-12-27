@@ -1,3 +1,4 @@
+import { adaptiveQuality, high, eco } from './quality.js';
 import { createRenderer } from './renderer.js';
 import { shots, duration, pathAt, shotAt, divider, clamp } from './flight.js';
 
@@ -24,7 +25,7 @@ let shot = -1,
 let frames = 0,
   statsStart = 0,
   lastRate = 0,
-  autoLimit = coarse ? 590000 : 2800000;
+  adaptive = adaptiveQuality(coarse);
 let renderWidth = 0,
   renderHeight = 0,
   dragging = false,
@@ -45,7 +46,10 @@ function panel(button) {
   }
 }
 for (const [id, name] of Object.entries(panels)) {
-  $(id).onclick = () => panel(id);
+  $(id).onclick = () => {
+    panel(id);
+    refresh();
+  };
   $(name).querySelector('.close').onclick = () => {
     panel();
     $(id).focus();
@@ -79,7 +83,7 @@ function play(value) {
   const label = playing ? 'Pause' : 'Play';
   $('toggle').setAttribute('aria-label', label);
   $('toggle').title = label + ' (Space)';
-  lastStamp = 0;
+  lastStamp = statsStart = frames = 0;
   refresh();
 }
 function seek(v) {
@@ -94,6 +98,7 @@ function go(index) {
 }
 function setShot(i) {
   shot = i;
+  statsStart = frames = 0;
   suppressWipe = false;
   center();
   $('scene').querySelector('span').textContent = shots[i].name;
@@ -181,7 +186,10 @@ for (const el of document.querySelectorAll('input[type=radio]')) {
         direct: 'Direct sunlight with a small ambient term.',
       }[mode];
     }
-    if (el.name === 'quality') quality = el.value;
+    if (el.name === 'quality') {
+      quality = el.value;
+      statsStart = frames = 0;
+    }
     if (el.name === 'speed') speed = Number(el.value);
     reset = true;
     refresh();
@@ -302,7 +310,7 @@ function currentPose(dt) {
   pose.origin = pose.origin.map((x, i) => x + move[i]);
   return pose;
 }
-function resolution() {
+function resolution({ limit, samples }) {
   const pixels = innerWidth * innerHeight;
   const ratio = Math.min(devicePixelRatio, Math.sqrt(8847360 / pixels));
   const w = Math.round(innerWidth * ratio),
@@ -311,26 +319,25 @@ function resolution() {
     canvas.width = w;
     canvas.height = h;
   }
-  const limit = quality === 'high' ? 9437184 : quality === 'eco' ? 320000 : autoLimit;
-  // At native resolution spend excess GPU time on subpixel detail.
-  const samples = quality === 'high' ? 1.6 : quality === 'auto' && !coarse ? 1.3 : 1;
   const scale = Math.min(ratio * samples, Math.sqrt(limit / pixels));
   renderWidth = Math.max(1, Math.round(innerWidth * scale));
   renderHeight = Math.max(1, Math.round(innerHeight * scale));
   renderer.resize(renderWidth, renderHeight);
 }
 function updateRate(now, running) {
-  if (!statsStart) statsStart = now;
-  frames++;
-  if (now - statsStart >= 850) {
+  if (!running || seeking || !statsStart) {
+    statsStart = running && !seeking ? now : 0;
+    frames = 0;
+  } else {
+    frames++;
+  }
+  if (statsStart && now - statsStart >= 600) {
     lastRate = (frames * 1000) / (now - statsStart);
-    if (quality === 'auto' && running && !seeking) {
-      if (lastRate < 37) autoLimit = Math.max(78000, autoLimit * 0.63);
-      else if (lastRate > 52) autoLimit = Math.min(coarse ? 2900000 : 8847360, autoLimit * 1.27);
-    }
+    if (quality === 'auto') adaptive.sample(shot === 3, lastRate);
     statsStart = now;
     frames = 0;
   }
+  if ($('options').hidden) return;
   $('stats').textContent =
     'WebGL 2  ·  ' +
     renderWidth +
@@ -359,20 +366,9 @@ function animate(now) {
     const pose = currentPose(dt);
     const split = splitPosition();
     updateUI(split);
-    resolution();
-    const step =
-      quality === 'high'
-        ? 0.38
-        : quality === 'eco'
-          ? 1.5
-          : autoLimit < 390000
-            ? 1.4
-            : autoLimit < 1100000
-              ? 1
-              : autoLimit < 2300000
-                ? 0.77
-                : 0.53;
-    renderer.draw(pose, { time: t, split, step, reset, still: stationary });
+    const config = quality === 'high' ? high : quality === 'eco' ? eco : adaptive.current(!!pose.sun);
+    resolution(config);
+    renderer.draw(pose, { time: t, split, step: config.step, reset, still: stationary });
     reset = false;
     updateRate(now, running);
   } else {
@@ -407,7 +403,7 @@ async function start() {
     const gl = renderer.gl;
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     if (info && /swiftshader|llvmpipe/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)))
-      autoLimit = 120000;
+      adaptive = adaptiveQuality(coarse, true);
     $('intro').hidden = true;
     requestAnimationFrame(animate);
   } catch (e) {

@@ -5,6 +5,10 @@ precision highp sampler2D;
 
 uniform sampler3D field, fine, probes, shape, sunVolume, sunBlur;
 uniform sampler2D noiseMap, history, seaShadow;
+#ifdef REFERENCE
+uniform sampler2D traced, moments;
+uniform int reference;
+#endif
 uniform bool moving;
 uniform float warmth;
 uniform vec2 resolution, offset;
@@ -39,7 +43,7 @@ float cirrus(vec3 rd){
     f+=.47*noise(p*3.15+wind)+.26*noise(p*7.8)+.15*noise(p*16.)+.085*noise(p*32.);
     return smoothstep(1.038-.224*dusk,1.75-.212*dusk,f)*smoothstep(.012,.24,rd.y);
 }
-vec3 sky(vec3 rd,float mu,vec3 air){
+vec3 airLight(vec3 rd,float mu,vec3 air){
     float y=max(rd.y,0.);
     vec3 middle=mix(vec3(.217,.447,.742),vec3(.353,.465,.644),warmth);
     vec3 top=mix(vec3(.059,.194,.409),vec3(.159,.261,.414),warmth);
@@ -47,10 +51,24 @@ vec3 sky(vec3 rd,float mu,vec3 air){
     blue=mix(air,blue,1.-exp(-y*6.7));
     float haze=pow(max(mu,0.),6.);
     blue+=vec3(.051,.033,.024)*haze+vec3(.19,.122,.06)*dusk*pow(max(mu,0.),15.);
+    // Rays looking down have progressively less bright horizon haze.
+    vec3 lower=mix(vec3(.39,.557,.746),vec3(.469,.45,.455),warmth);
+    return min(vec3(1.),mix(blue,lower,smoothstep(.0,.48,-rd.y)));
+}
+// A uniform molecular component plus an aerosol layer with a 1.75 km
+// scale height. Integrate along the actual slanted ray to either surface.
+vec3 aerial(vec3 color,vec3 light,float d,float slope){
+    float dz=d*slope/1750.;
+    float mean=exp(-origin.y/1750.)*(abs(dz)<.001?1.-.5*dz:(1.-exp(-dz))/dz);
+    float trans=exp(-d*(.000033+.000075*mean));
+    return sqrt(mix(light*light,color*color,trans));
+}
+vec3 sky(vec3 rd,float mu,vec3 blue){
+    float haze=pow(max(mu,0.),6.);
     float wisps=cirrus(rd);
     blue=mix(blue,mix(vec3(.985,.973,.943),vec3(1.,.867,.755),warmth),wisps*(.57+.4*haze));
     float d2=max(0.,2.-2.*mu);
-    vec3 halo=vec3(1.,.86,.65)*(.010/(.064+d2)+.000024/(.00065+d2));
+    vec3 halo=vec3(1.,.86,.65)*(.010/(.064+d2)+.000024/(.00065+d2))*smoothstep(.0,.092,rd.y);
     return min(vec3(.995,.965,.911),blue+halo)+vec3(2.2,1.96,1.64)*(1.-smoothstep(.000025,.000053,d2));
 }
 vec3 water(vec3 rd,float mu,vec3 air,float seaDist){
@@ -59,7 +77,7 @@ vec3 water(vec3 rd,float mu,vec3 air,float seaDist){
     float shade=textureLod(seaShadow,seaUV,1.05).g;
     float penumbra=textureLod(seaShadow,seaUV,2.55).g;
     float light=mix(shade,penumbra,.45);
-    float range=exp(-seaDist*.000043);
+
     vec2 wind=vec2(time*.44,time*.16);
     vec2 uv=p*vec2(.065,.20);
     // Short crests ride on a slower swell. Let the smallest ripples
@@ -81,12 +99,12 @@ vec3 water(vec3 rd,float mu,vec3 air,float seaDist){
     float rough=exp(-max(0.,1.-glint)*47.);
     // The sun's reflection spreads vertically on the projected wave field.
     float crossSun=dot(rd.xz,vec2(sun.z,-sun.x));
-    float across=exp(-sq(crossSun)/(.003+.019*slope));
-    float lobe=across*exp(-sq(refl.y-sun.y)*6.8);
-    float flecks=smoothstep(.56-.12*lobe,.79-.1*lobe,n);
+    float across=exp(-sq(crossSun)/(.011+.042*slope));
+    float lobe=across*exp(-sq(refl.y-sun.y)*3.3);
+    float flecks=smoothstep(.56-.15*lobe,.79-.18*lobe,n);
     vec3 reflected=mix(vec3(.96,.953,.92),vec3(1.,.833,.59),warmth);
-    base+=reflected*(.04*flecks+light*(flecks*(.091+.88*lobe+.25*rough)+.121*rough));
-    return mix(air,base,range);
+    base+=reflected*(.04*flecks+light*(flecks*(.091+1.08*lobe+.2*rough)+.095*rough+.073*lobe));
+    return aerial(base,air,seaDist,rd.y);
 }
 float density(vec3 p){
     float d=textureLod(field,p/size,0.).r;
@@ -126,8 +144,6 @@ void main(){
     vec3 air=mix(vec3(.742,.837,.916),vec3(.824,.79,.736),dusk)
             +vec3(.147,.099,.059)*glow;
     if(moving) air=mix(air,vec3(.973,.809,.612),warmth);
-    vec3 background=rd.y>=0.?sky(rd,mu,air):water(rd,mu,air,seaDist);
-    background=mix(air,background,smoothstep(.0,.069,abs(rd.y)));
     float slope=abs(rd.y)<1e-6?1e-6:rd.y;
     vec2 slab=(vec2(344.,4040.)-origin.y)/slope;
     float end=min(min(horizon,seaDist),max(slab.x,slab.y));
@@ -144,25 +160,34 @@ void main(){
         diffuse*=mix(vec3(1.),vec3(1.44,.89,.44),warmth);
         skylight*=mix(vec3(1.),vec3(1.09,.995,.96),warmth);
     }
+    vec3 ambient=mix(vec3(.005,.017,.058),vec3(.026,.037,.058),dusk);
+    vec3 scatteredSun=diffuse*.53;
+    vec3 scatteredSky=skylight*.94;
+#ifdef REFERENCE
+    // Reference mode 2 retains the live first bounce for an indirect-only test.
+    if(reference==1 || reference==3)end=0.;
+#endif
     for(int i=0;i<440;i++){
         if(t>=end || T<.003)break;
         vec3 start=origin+t*rd;
         vec4 a=textureLod(probes,start/size,0.);
         float distanceToCloud=(.625-a.x)*2048.;
-        if(distanceToCloud>124.){
+        float stepSize=min(end-t,stepScale*clamp(8.+.0048*t,9.,94.));
+        if(distanceToCloud>72.+min(52.,stepSize)){
             t+=distanceToCloud-72.;
             continue;
         }
-        float stepSize=min(end-t,stepScale*clamp(8.+.0048*t,9.,94.));
         vec3 p=start+rd*(xi*stepSize);
         t+=stepSize;
         float rho=density(p);
         if(rho<=.0004) continue;
         float tau=sunDepth(p,lightSeed);
         float direct=hg2*exp(-tau);
-        vec3 ambient=mix(vec3(.005,.017,.058),vec3(.026,.037,.058),dusk);
         vec3 source=ambient+sunColor*direct*.48;
 #ifdef NEURAL
+#ifdef REFERENCE
+        if(reference==0)
+#endif
         if(uv.x>=split){
             a=textureLod(probes,p/size,0.);
             if(moving) a.ba=textureLod(sunBlur,(p/size).xzy,0.).rg;
@@ -172,7 +197,7 @@ void main(){
             vec3 slope=shapeInfo.xyz-.5;
             vec4 f2=vec4(dot(slope,sun),dot(slope,rd),slope.y,shapeInfo.w);
             vec2 bounce=indirect(f0,f1,f2);
-            source+=diffuse*bounce.x*.53+skylight*bounce.y*.94;
+            source+=scatteredSun*bounce.x+scatteredSky*bounce.y;
         }
 #endif
         float opacity=1.-exp(-rho*stepSize*extinction);
@@ -182,16 +207,34 @@ void main(){
         T*=1.-opacity;
         lightSeed=fract(lightSeed+.382);
     }
+#ifdef REFERENCE
+    if(reference>0){
+        ivec2 pixel=ivec2(gl_FragCoord.xy);
+        vec4 full=texelFetch(traced,pixel,0);
+        vec4 other=texelFetch(moments,pixel,0);
+        vec2 indirectLight=reference==3?other.xy:full.xy;
+        if(reference==2)indirectLight*=(1.-T)/max(.00001,full.w);
+        else{
+            sum=ambient*full.w+sunColor*.48*full.z;
+            z=other.w;
+            T=1.-full.w;
+        }
+        sum+=scatteredSun*indirectLight.x+scatteredSky*indirectLight.y;
+    }
+#endif
     float alpha=1.-T;
     float cloudDist=z/max(.0001,alpha);
+    vec3 medium=airLight(rd,mu,air);
+    vec3 background=medium;
+    if(T>.003 || cloudDist>18000.)
+        background=rd.y>=0.?sky(rd,mu,medium):water(rd,mu,medium,seaDist);
     vec3 clouds=sqrt(1.-exp(-1.48*sum/max(.0001,alpha)));
     float highlight=smoothstep(.49,.91,clouds.r);
     clouds+=mix(vec3(-.016,-.005,.019),vec3(.027,.022,.013),highlight)*(1.-dusk);
     clouds+=mix(vec3(-.01,-.005,.018),vec3(.026,.021,.018),highlight)*dusk;
-    vec3 fog=mix(vec3(.445,.564,.754),moving ? vec3(.679,.654,.704) : vec3(.753,.75,.772),warmth);
-    fog=mix(fog,air,sat(cloudDist/22000.+.36*glow));
-    clouds=mix(clouds,fog,1.-exp(-cloudDist*(.000045+.000057*smoothstep(2000.,16000.,cloudDist))));
     if(moving)clouds+=vec3(.049,.009,-.055)*warmth*(.24+.76*highlight);
+    clouds=aerial(clouds,medium,cloudDist,rd.y);
+    clouds=mix(clouds,background,smoothstep(18000.,horizon,cloudDist));
     vec3 rgb=mix(clouds,min(background,vec3(2.)),T);
     rgb+=vec3(1.,.817,.612)*pow(max(0.,mu),65.)*(.053+dusk*.083);
     float sunSpot=1.-smoothstep(.000028,.000054,2.-2.*mu);

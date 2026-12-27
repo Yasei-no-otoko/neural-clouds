@@ -42,6 +42,8 @@ function program(gl, fragmentSource) {
     'sunBlur',
     'scratch',
     'shape',
+    'traced',
+    'moments',
   ].entries()) {
     if (uniforms[name]) gl.uniform1i(uniforms[name], index);
   }
@@ -103,6 +105,20 @@ function createSunMaps(gl, shader, blur) {
   gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
   const water = setupTexture(gl, gl.TEXTURE_2D, 7, gl.REPEAT);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  // Attaching a different layer to the same framebuffer on each draw
+  // forces repeated validation in the driver. Reuse the complete targets.
+  const planes = new Map();
+  function allocatePlanes(texture, count) {
+    planes.set(
+      texture,
+      Array.from({ length: count }, (_, i) => {
+        const fb = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, texture, 0, i);
+        return fb;
+      })
+    );
+  }
   let previous = '',
     layers = 0;
   return function update(sun, moving, step) {
@@ -131,19 +147,26 @@ function createSunMaps(gl, shader, blur) {
           null
         );
       }
+      planes.forEach((list) => list.forEach((fb) => gl.deleteFramebuffer(fb)));
+      planes.clear();
       gl.activeTexture(gl.TEXTURE7);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, sea, sea, 0, gl.RG, gl.UNSIGNED_BYTE, null);
     }
     const u = shader.uniforms;
     gl.useProgram(shader.program);
     gl.uniform3fv(u.sun, sun);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
     if (moving) {
+      if (!planes.size) {
+        allocatePlanes(depth, layers);
+        allocatePlanes(filtered, layers / 2);
+        allocatePlanes(scratch, layers / 2);
+      }
+      const slices = planes.get(depth);
       gl.viewport(0, 0, width, width);
       gl.uniform1f(u.extent, width);
       gl.uniform1f(u.strideMeters, layers === 64 ? 38 : layers === 48 ? 56 : 95);
       for (let i = 0; i < layers; i++) {
-        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, depth, 0, i);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, slices[i]);
         gl.uniform1f(u.altitude, (4096 * (i + 0.5)) / layers);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
@@ -154,15 +177,16 @@ function createSunMaps(gl, shader, blur) {
       for (let axis = -1; axis < 3; axis++) {
         gl.uniform1i(b.filterSource, axis === -1 ? 6 : axis % 2 === 0 ? 9 : 8);
         gl.uniform1i(b.axis, axis);
-        const target = axis % 2 === 0 ? filtered : scratch;
+        const target = planes.get(axis % 2 === 0 ? filtered : scratch);
         for (let i = 0; i < layers / 2; i++) {
-          gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, target, 0, i);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, target[i]);
           gl.uniform1f(b.slice, ((i + 0.5) * 2) / layers);
           gl.drawArrays(gl.TRIANGLES, 0, 3);
         }
       }
       gl.useProgram(shader.program);
     }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
     gl.viewport(0, 0, sea, sea);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, water, 0);
     gl.uniform1f(u.extent, sea);
@@ -196,7 +220,7 @@ export const sunlight = [
   [0.13, 0.185, Math.sqrt(1 - 0.13 ** 2 - 0.185 ** 2)],
 ];
 
-export async function createRenderer(canvas) {
+export async function createRenderer(canvas, offline = false) {
   const gl = canvas.getContext('webgl2', {
     alpha: false,
     antialias: false,
@@ -216,11 +240,12 @@ export async function createRenderer(canvas) {
     volume(gl, 'detail', 1, 96, 96, 96, false, true),
     volume(gl, 'probes0', 2, 192, 64, 192, true),
     volume(gl, 'probes1', 2, 192, 64, 192, true),
-    volume(gl,'shape',10,192,64,192,true),
+    volume(gl, 'shape', 10, 192, 64, 192, true),
   ]);
   const [cloud, network, finish, shadow, blur] = await shaders;
   const source = cloud.replace('// NETWORK', network);
-  const neural = program(gl, source.replace('#version 300 es', '#version 300 es\n#define NEURAL'));
+  const defines = offline ? '#define REFERENCE\n#define NEURAL' : '#define NEURAL';
+  const neural = program(gl, source.replace('#version 300 es', '#version 300 es\n' + defines));
   const direct = program(gl, source);
   const output = program(gl, finish);
   const noise = new Uint8Array(256 * 256);
@@ -271,7 +296,10 @@ export async function createRenderer(canvas) {
         throw new Error('Could not allocate render targets.');
     }
   }
-  function draw(pose, { split = 0, time = 0, step = 0.53, reset = false, still = false } = {}) {
+  function draw(
+    pose,
+    { split = 0, time = 0, step = 0.53, reset = false, still = false, reference = 0 } = {}
+  ) {
     const { origin, dusk = 0 } = pose;
     const camera = basis(pose);
     const sun = pose.sun ?? sunlight[dusk];
@@ -291,6 +319,7 @@ export async function createRenderer(canvas) {
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D, read.texture);
     const u = pass.uniforms;
+    if (offline && u.reference) gl.uniform1i(u.reference, reference);
     gl.uniform2f(u.resolution, width, height);
     gl.uniformMatrix3fv(u.camera, false, camera);
     gl.uniformMatrix3fv(u.previousCamera, false, prev.camera);
