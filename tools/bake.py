@@ -124,6 +124,19 @@ def distance(mask):
 dist = (distance(occupied) - distance(~occupied)) * 64.0
 dist -= np.sign(dist) * 32
 print("Cloud fraction", (rho > 0).mean(), "peak", rho.max(), flush=True)
+# A continuous outward slope and the fraction of cloud near this point.
+# These are independent of lighting and stay valid during the moving sunset.
+coarse = rho.reshape(192, 2, 64, 2, 192, 2).mean((1, 3, 5)).astype(np.float32) / 255
+mode = ("wrap", "nearest", "wrap")
+surface = gaussian_filter(coarse, 1.15, mode=mode)
+nx, ny, nz = [
+    np.roll(surface, 1, axis) - np.roll(surface, -1, axis) for axis in (2, 1, 0)
+]
+cover = gaussian_filter(coarse, 4.4, mode=mode)
+shape_info = np.stack([0.5 + nx, 0.5 + ny, 0.5 + nz, cover], axis=-1)
+shape_info[dist < -180] = 0
+np.rint(255 * shape_info.clip(0, 1)).astype(np.uint8).tofile(volumes / "shape.bin")
+
 for i in range(4):
     subprocess.run([generator, "depth", str(i)], check=True)
     # Direct-light visibility is blurred at two scales to give the net context
@@ -150,7 +163,9 @@ for i in range(4):
     output = volumes if i < 2 else root
     np.rint(255 * aux.clip(0, 1)).astype(np.uint8).tofile(output / f"probes{i}.bin")
     subprocess.run([generator, "trace", str(i)], check=True)
+    subprocess.run([generator, "control", str(i)], check=True)
 for path in (
-    volumes / f"{name}.bin" for name in ["cloud", "detail", "probes0", "probes1"]
+    volumes / f"{name}.bin"
+    for name in ["cloud", "detail", "probes0", "probes1", "shape"]
 ):
     subprocess.run(["pigz", "-n", "-9", "-kf", path], check=True)

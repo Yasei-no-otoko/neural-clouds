@@ -4,13 +4,13 @@ const fs = require('node:fs');
 module.exports = async function validate(page) {
   const stats = JSON.parse(fs.readFileSync('site/process/results.json'));
   const test = Buffer.concat(
-    [0, 1, 2, 3].map((i) => fs.readFileSync('data/train' + i + '.bin').subarray(70000 * 10 * 4))
+    [0, 1, 2, 3].map((i) => fs.readFileSync('data/train' + i + '.bin').subarray(70000 * 14 * 4))
   );
-  if (test.length !== stats.holdout * 10 * 4) throw Error('Unexpected test set size');
+  if (test.length !== stats.holdout * 14 * 4) throw Error('Unexpected test set size');
   const error = await page.evaluate(async (encoded) => {
     const { gl } = window.study.renderer;
     const data = new Float32Array(Uint8Array.from(atob(encoded), (s) => s.charCodeAt(0)).buffer);
-    const N = data.length / 10;
+    const N = data.length / 14;
     const model = await (await fetch('./network.glsl')).text();
     const program = gl.createProgram();
     function attach(type, text) {
@@ -26,8 +26,9 @@ module.exports = async function validate(page) {
         `
         layout(location=0) in vec4 a;
         layout(location=1) in vec4 b;
+        layout(location=2) in vec4 c;
         out float prediction;
-        void main(){ gl_Position=vec4(0.,0.,0.,1.); prediction=dot(indirect(a,b), vec2(1.)); }
+        void main(){ gl_Position=vec4(0.,0.,0.,1.); prediction=dot(indirect(a,b,c), vec2(1.)); }
     `
     );
     attach(gl.FRAGMENT_SHADER, 'out vec4 color; void main(){color=vec4(0.);}');
@@ -37,9 +38,9 @@ module.exports = async function validate(page) {
     gl.useProgram(program);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    for (const i of [0, 1]) {
+    for (const i of [0, 1, 2]) {
       gl.enableVertexAttribArray(i);
-      gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 40, i * 16);
+      gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 56, i * 16);
     }
     const dest = gl.createBuffer();
     gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, dest);
@@ -52,7 +53,7 @@ module.exports = async function validate(page) {
     const output = new Float32Array(N);
     gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, output);
     if (gl.getError() !== gl.NO_ERROR) throw Error('WebGL error during inference check');
-    return output.reduce((s, y, i) => s + Math.abs(y - data[i * 10 + 8] - data[i * 10 + 9]), 0) / N;
+    return output.reduce((s, y, i) => s + Math.abs(y - data[i * 14 + 12] - data[i * 14 + 13]), 0) / N;
   }, test.toString('base64'));
   console.log({ samples: stats.holdout, glslMAE: error, torchMAE: stats.mae });
   if (!Number.isFinite(error) || Math.abs(error - stats.mae) > 0.00001)

@@ -3,7 +3,7 @@ precision highp float;
 precision highp sampler3D;
 precision highp sampler2D;
 
-uniform sampler3D field, fine, probes, sunVolume, sunBlur;
+uniform sampler3D field, fine, probes, shape, sunVolume, sunBlur;
 uniform sampler2D noiseMap, history, seaShadow;
 uniform bool moving;
 uniform float warmth;
@@ -91,7 +91,7 @@ vec3 water(vec3 rd,float mu,vec3 air,float seaDist){
 float density(vec3 p){
     float d=textureLod(field,p/size,0.).r;
     if(d<.0001) return 0.;
-    float r=textureLod(fine,p/600.,0.).r;
+    float r=textureLod(fine,p*(20./12288.),0.).r;
     return sat(1.4*d-.84*r);
 }
 float sunDepth(vec3 p,float seed){
@@ -168,18 +168,11 @@ void main(){
             if(moving) a.ba=textureLod(sunBlur,(p/size).xzy,0.).rg;
             vec4 f0=vec4(1./(1.+tau),a.b,a.a,sat((a.r-.59)*4.));
             vec4 f1=vec4(rho,p.y/size.y,angle,sun.y);
-            vec2 bounce=indirect(f0,f1);
-            float sunFill=.46+.115*smoothstep(.04,.65,a.a);
-            float skyFill=.94;
-            // Resolve sky-facing tufts smaller than the visibility grid.
-            // This adjustment applies only to the diffuse sky prediction.
-            if(stepScale<.75 || dusk>.5){
-                float cover=.52*density(p+vec3(0.,31.,0.))
-                           +.31*density(p+vec3(0.,80.,0.))
-                           +.17*density(p+vec3(0.,164.,0.));
-                skyFill*=1.+mix(.52,1.,dusk)*(.18-.5*cover);
-            }
-            source+=diffuse*bounce.x*sunFill+skylight*bounce.y*skyFill;
+            vec4 shapeInfo=textureLod(shape,p/size,0.);
+            vec3 slope=shapeInfo.xyz-.5;
+            vec4 f2=vec4(dot(slope,sun),dot(slope,rd),slope.y,shapeInfo.w);
+            vec2 bounce=indirect(f0,f1,f2);
+            source+=diffuse*bounce.x*.53+skylight*bounce.y*.94;
         }
 #endif
         float opacity=1.-exp(-rho*stepSize*extinction);

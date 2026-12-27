@@ -101,12 +101,12 @@ __global__ void detail(unsigned char* out){
     out[i]=__saturatef(s)*255+.5f;
 }
 struct Scene{
-    cudaTextureObject_t field,fine,tau,aux;
+    cudaTextureObject_t field,fine,tau,aux,shape;
     V sun;
     D float rho(V p){
         float d=tex3D<float>(field,p.x/L,p.y/H,p.z/L);
         if(d<=.0001f)return 0;
-        float r=tex3D<float>(fine,p.x/600,p.y/600,p.z/600);
+        float r=tex3D<float>(fine,20*p.x/L,20*p.y/L,20*p.z/L);
         return __saturatef(1.4f*d-.84f*r);
     }
     D float depth(V p){
@@ -140,7 +140,7 @@ D V scatter(V ray,unsigned& seed){
     float mu=(1+g*g-s*s)/(2*g);
     return turn(ray,mu,6.2831853f*random(seed));
 }
-constexpr int paths=256, count=74000, columns=10;
+constexpr int count=74000, columns=14, threads=128;
 struct Sample{V p,ray;};
 __global__ void points(Scene s,Sample *samples,float *x,int light){
     int i=blockIdx.x*blockDim.x+threadIdx.x;
@@ -163,19 +163,41 @@ __global__ void points(Scene s,Sample *samples,float *x,int light){
     float tau=tail*tail*36;
     for(int k=0;k<5;k++){
         float t0=420*k*k/25.f,t1=420*(k+1)*(k+1)/25.f;
-        tau+=s.rho(p+s.sun*lerp(t0,t1,random(rng)))*(t1-t0)*extinction;
+        float u=random(rng);
+        float a=s.rho(p+s.sun*lerp(t0,t1,u));
+        float b=s.rho(p+s.sun*lerp(t0,t1,1-u));
+        tau+=.5f*(a+b)*(t1-t0)*extinction;
     }
     float *f=x+i*columns;
     f[0]=1/(1+tau);
     f[1]=a.z; f[2]=a.w; f[3]=__saturatef((a.x-.59f)*4.f);
     f[4]=rho; f[5]=p.y/H; f[6]=sqrtf(fmaxf(0,1-mu)*.5f); f[7]=s.sun.y;
+    float4 shape=tex3D<float4>(s.shape,p.x/L,p.y/H,p.z/L);
+    V n=v(shape.x-.5f,shape.y-.5f,shape.z-.5f);
+    f[8]=dot(n,s.sun); f[9]=dot(n,ray); f[10]=n.y; f[11]=shape.w;
 }
-D float2 path(Scene s,Sample sample,unsigned rng){
+// The offline image reference integrates the entire solar ray at every
+// collision. Only the distance to empty space is shared with the probes.
+D float sunTransmission(Scene s,V p){
+    float tau=0;
+    float end=(3680-p.y)/s.sun.y;
+    for(float t=0;t<end;){
+        V q=p+s.sun*t;
+        float gap=(.625f-s.probe(q).x)*2048;
+        if(gap>124){t+=gap-72;continue;}
+        for(int k=0;k<12 && t<end;k++,t+=6){
+            tau+=s.rho(p+s.sun*(t+3))*(6*extinction);
+            if(tau>12)return 0;
+        }
+    }
+    return expf(-tau);
+}
+template<int limit,bool exact=false> D float2 path(Scene s,Sample sample,unsigned rng){
     // Backwards random walk. Skip next-event estimation at the starting
     // vertex: that is precisely the direct term evaluated in the browser.
     V p=sample.p, ray=scatter(sample.ray,rng);
     float intensity=0, weight=1;
-    for(int bounce=0;bounce<512;bounce++){
+    for(int bounce=0;bounce<limit;bounce++){
         // Woodcock tracking with a constant density majorant of one.
         for(;;){
             p=p+ray*(-logf(1-random(rng))/extinction);
@@ -188,34 +210,39 @@ D float2 path(Scene s,Sample sample,unsigned rng){
         // Preserve the long paths through the dense core. Near the lit
         // boundary, resolve the first 64 m before reading the depth grid.
         weight*=.9996f;
-        float tau=s.depth(p+s.sun*64);
-        if(tau<12){
-            for(int k=0;k<4;k++)tau+=s.rho(p+s.sun*(8.f+16*k))*(extinction*16);
+        float trans;
+        if constexpr(exact){
+            trans=sunTransmission(s,p);
+        } else {
+            float tau=s.depth(p+s.sun*64);
+            if(tau<12){
+                for(int k=0;k<4;k++)tau+=s.rho(p+s.sun*(8.f+16*k))*(extinction*16);
+            }
+            trans=expf(-tau);
         }
-        intensity+=weight*phase(dot(ray,s.sun))*expf(-tau);
+        intensity+=weight*phase(dot(ray,s.sun))*trans;
         ray=scatter(ray,rng);
-        if(bounce>=63){
-            if(random(rng)<.004f)break;
-            weight*=1/.996f;
+        if(bounce>=(limit==512 ? 63 : 255)){
+            constexpr float kill=limit==512?.004f:.0008f;
+            if(random(rng)<kill)break;
+            weight*=1/(1-kill);
         }
     }
     return make_float2(intensity,0);
 }
-__global__ void trace(Scene scene,Sample *samples,float *data,int light){
+// Use independent batches so long walks do not stall a whole block of 1024.
+template<int paths,int limit> __global__ void trace(Scene scene,Sample *samples,float *data,int light){
     int i=blockIdx.x;
-    unsigned seed=hash((i+count*light)*paths+threadIdx.x+481121)|1;
-    float2 val=path(scene,samples[i],seed);
-    __shared__ float2 estimates[paths];
-    estimates[threadIdx.x]=val;
-    __syncthreads();
-    if(threadIdx.x==0){
-        float2 sum={0,0};
-        for(int k=0;k<paths;k++){
-            sum.x+=estimates[k].x;
-            sum.y+=estimates[k].y;
-        }
-        data[i*columns+8]=sum.x/paths;
-        data[i*columns+9]=sum.y/paths;
+    unsigned index=(i+count*light)*paths+blockIdx.y*threads+threadIdx.x;
+    unsigned seed=hash(index+481121);
+    float2 val=path<limit>(scene,samples[i],seed?seed:1);
+    for(int shift=16;shift>0;shift/=2){
+        val.x+=__shfl_down_sync(0xffffffff,val.x,shift);
+        val.y+=__shfl_down_sync(0xffffffff,val.y,shift);
+    }
+    if((threadIdx.x&31)==0){
+        atomicAdd(&data[i*columns+12],val.x/paths);
+        atomicAdd(&data[i*columns+13],val.y/paths);
     }
 }
 
@@ -258,6 +285,7 @@ template<typename T> cudaTextureObject_t texture(string name,int w,int h,int dep
     CUDA(cudaCreateTextureObject(&t,&res,&tex,nullptr));
     return t;
 }
+#include "reference.cuh"
 int main(int argc,char** argv){
     const string folder="data/volumes/";
     if(argc<2)return 1;
@@ -272,6 +300,7 @@ int main(int argc,char** argv){
         save(folder+"detail.bin",d,F*F*F);
         return 0;
     }
+    if(mode=="render")return reference(argc,argv,folder);
     if(argc!=3)return 1;
     string index=argv[2];int light=std::stoi(index);
     Scene s{};
@@ -289,13 +318,19 @@ int main(int argc,char** argv){
         auto tau=alloc<float>(N);
         bakeDepth<<<N/128,128>>>(s,tau);
         save("data/depth.bin",tau,N);
-    } else if(mode=="trace"){
+    } else if(mode=="trace" || mode=="control"){
         s.tau=texture<float>("data/depth.bin",X,Y,Z);
         s.aux=texture<uchar4>((light<2?folder:"data/")+"probes"+index+".bin",X/2,Y/2,Z/2);
+        s.shape=texture<uchar4>(folder+"shape.bin",X/2,Y/2,Z/2);
         auto data=alloc<float>(columns*count);
+        CUDA(cudaMemset(data,0,sizeof(float)*columns*count));
         auto samples=alloc<Sample>(count);
         points<<<(count+127)/128,128>>>(s,samples,data,light);
-        trace<<<count,paths>>>(s,samples,data,light);
-        save("data/train"+index+".bin",data,columns*count);
+        if(mode=="control"){
+            trace<256,512><<<dim3(count,256/threads),threads>>>(s,samples,data,light);
+        } else {
+            trace<2048,2048><<<dim3(count,2048/threads),threads>>>(s,samples,data,light);
+        }
+        save((mode=="control"?"data/control":"data/train")+index+".bin",data,columns*count);
     } else return 1;
 }

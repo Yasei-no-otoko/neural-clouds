@@ -1,4 +1,4 @@
-"""Fit the path-traced indirect term, fold input scaling into GLSL constants."""
+"""Train on matched points, compare budgets, and export the selected GLSL network."""
 
 import json
 from pathlib import Path
@@ -7,97 +7,115 @@ import numpy as np
 import torch
 from torch import nn
 
-torch.manual_seed(493)
 torch.set_num_threads(4)
 device = "cuda" if torch.cuda.is_available() else "cpu"
-records = [
-    np.fromfile(f"data/train{i}.bin", np.float32).reshape(-1, 10) for i in range(4)
-]
-train = torch.tensor(np.concatenate([x[:70000] for x in records]), device=device)
-test = torch.tensor(np.concatenate([x[70000:] for x in records]), device=device)
+
+
+def load(run):
+    groups = [
+        np.fromfile(f"data/{run}{i}.bin", np.float32).reshape(-1, 14) for i in range(4)
+    ]
+    return [
+        torch.tensor(np.concatenate([g[part] for g in groups]), device=device)
+        for part in (slice(0, 70000), slice(70000, None))
+    ]
+
+
+train, test = load("train")
+control, _ = load("control")
 assert len(train) == 280000 and len(test) == 16000
-x, y = train[:, :8], train[:, 8:]
-mu, sd = x.mean(0), x.std(0)
-assert torch.min(sd).item() > 0.01
-features = (x - mu) / sd
-target = torch.sqrt(y)
-model = nn.Sequential(
-    nn.Linear(8, 8), nn.ReLU(), nn.Linear(8, 8), nn.ReLU(), nn.Linear(8, 2)
-).to(device)
-optimizer = torch.optim.AdamW(model.parameters(), lr=0.008, weight_decay=1e-5)
+assert torch.equal(train[:, :12], control[:, :12])
+actual = test[:, 12:].sum(1)
 
 
-def mae(yhat):
-    return float((test[:, 8:].sum(1) - yhat).abs().mean())
-
-
-metrics = {
-    "parameters": sum(p.numel() for p in model.parameters()),
-    "train": len(train),
-    "holdout": len(test),
-    "zero": mae(0),
-    "constant": mae(y.sum(1).median()),
-    "epochs": [],
-}
-for epoch in range(120):
-    if epoch in (70, 98, 112):
-        for group in optimizer.param_groups:
-            group["lr"] *= 0.35
-    for idx in torch.randperm(len(x), device=device).split(8192):
-        optimizer.zero_grad(set_to_none=True)
-        # Give the smaller sky channel enough weight in the shaded zones.
-        diff = model(features[idx]) - target[idx]
-        loss = (diff[:, 0].square() + 2 * diff[:, 1].square()).mean()
-        loss.backward()
-        optimizer.step()
-    if epoch % 5 == 4 or epoch == 0:
-        with torch.no_grad():
-            pred = model((test[:, :8] - mu) / sd).clamp(min=0).square().sum(1)
-            metrics["epochs"].append([epoch + 1, mae(pred)])
-            print("epoch", epoch + 1, "MAE", mae(pred))
-print(mu, sd)
-metrics["mae"] = mae(pred)
-metrics["means"] = []
-for k in range(15):
-    mask = (pred >= k * 0.2) & (pred < (k + 1) * 0.2)
-    if mask.any():
-        metrics["means"].append(
-            [
-                float(pred[mask].mean()),
-                float(test[mask, 8:].sum(1).mean()),
-                int(mask.sum()),
-            ]
-        )
-Path("site/process/results.json").write_text(json.dumps(metrics, indent=2) + "\n")
-weights = [p.detach().cpu().numpy().copy() for p in model.parameters()]
-weights[0] /= sd.cpu().numpy()
-weights[1] -= weights[0] @ mu.cpu().numpy()
+def fit(records, n, hidden):
+    torch.manual_seed(493)
+    x, y = records[:, :n], records[:, 12:]
+    mu, sd = x.mean(0), x.std(0)
+    assert torch.min(sd).item() > 0.01
+    features = (x - mu) / sd
+    target = torch.sqrt(y)
+    model = nn.Sequential(
+        nn.Linear(n, hidden),
+        nn.ReLU(),
+        nn.Linear(hidden, 8),
+        nn.ReLU(),
+        nn.Linear(8, 2),
+    ).to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=0.008, weight_decay=1e-5)
+    metrics = {"parameters": sum(p.numel() for p in model.parameters()), "epochs": []}
+    for epoch in range(120):
+        if epoch in (70, 98, 112):
+            for group in optimizer.param_groups:
+                group["lr"] *= 0.35
+        for idx in torch.randperm(len(x), device=device).split(8192):
+            optimizer.zero_grad(set_to_none=True)
+            diff = model(features[idx]) - target[idx]
+            loss = (diff[:, 0].square() + 2 * diff[:, 1].square()).mean()
+            loss.backward()
+            optimizer.step()
+        if epoch % 5 == 4 or epoch == 0:
+            with torch.no_grad():
+                raw = model((test[:, :n] - mu) / sd).clamp(min=0).square()
+                pred = raw.sum(1)
+                mae = (pred - actual).abs().mean().item()
+                metrics["epochs"].append([epoch + 1, mae])
+    metrics.update(mae=mae, channelMAE=(raw - test[:, 12:]).abs().mean(0).tolist())
+    weights = [p.detach().cpu().numpy().copy() for p in model.parameters()]
+    weights[0] /= sd.cpu().numpy()
+    weights[1] -= weights[0] @ mu.cpu().numpy()
+    print(
+        n, hidden, metrics["parameters"], "MAE", mae, metrics["channelMAE"], flush=True
+    )
+    return metrics, weights
 
 
 def pack(name, arr):
     return name + "(" + ", ".join(f"{v:.8f}" for v in arr.flatten()) + ")"
 
 
-lines = [
-    "// Generated by tools/train.py. One invocation per occupied ray sample.",
-    "// x is scattered sunlight, y is diffuse sky and sea light.",
-    "vec2 indirect(vec4 f0, vec4 f1) {",
-]
-for stage in range(2):
-    w, b = weights[2 * stage : 2 * stage + 2]
-    prev, curr = ("f", "a") if stage == 0 else ("a", "b")
-    for j in range(2):
-        idx = slice(4 * j, 4 * j + 4)
-        lines.append(f"    vec4 {curr}{j} = max(vec4(0.), {pack('vec4', b[idx])}")
-        for k in range(2):
-            mat = pack("mat4", w[idx, 4 * k : 4 * k + 4].T)
-            lines.append(f"        + {mat} * {prev}{k}" + (");" if k else ""))
-w, b = weights[-2:]
-lines += [
-    f"    vec2 s = max(vec2(0.), {pack('vec2', b)}",
-    f"        + {pack('mat4x2', w[:, :4].T)} * b0",
-    f"        + {pack('mat4x2', w[:, 4:].T)} * b1);",
-    "    return s * s;",
-    "}",
-]
-Path("site/network.glsl").write_text("\n".join(lines) + "\n")
+def export(weights):
+    inputs = ", ".join("vec4 f" + str(i) for i in range(weights[0].shape[1] // 4))
+    lines = [
+        "// Generated by tools/train.py. One invocation per occupied ray sample.",
+        "// x is scattered sunlight, y is diffuse sky and sea light.",
+        f"vec2 indirect({inputs}) {{",
+    ]
+    for stage in range(2):
+        w, b = weights[2 * stage : 2 * stage + 2]
+        prev, curr = ("f", "a") if stage == 0 else ("a", "b")
+        for j in range(len(b) // 4):
+            idx = slice(4 * j, 4 * j + 4)
+            lines.append(f"    vec4 {curr}{j} = max(vec4(0.), {pack('vec4', b[idx])}")
+            for k in range(w.shape[1] // 4):
+                mat = pack("mat4", w[idx, 4 * k : 4 * k + 4].T)
+                lines.append(
+                    f"        + {mat} * {prev}{k}"
+                    + (");" if k == w.shape[1] // 4 - 1 else "")
+                )
+    w, b = weights[-2:]
+    lines += [
+        f"    vec2 s = max(vec2(0.), {pack('vec2', b)}",
+        f"        + {pack('mat4x2', w[:, :4].T)} * b0",
+        f"        + {pack('mat4x2', w[:, 4:].T)} * b1);",
+        "    return s * s;",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+# Same train/validation split and optimizer across runs. Evaluate every variant
+# against the long-walk targets. The first two have exactly the same topology.
+baseline, _ = fit(control, 8, 8)
+long, _ = fit(train, 8, 8)
+metrics, weights = fit(train, 12, 8)
+wide, _ = fit(train, 12, 12)
+metrics.update(
+    train=len(train),
+    holdout=len(test),
+    zero=actual.mean().item(),
+    constant=(actual - train[:, 12:].sum(1).median()).abs().mean().item(),
+    experiments={"control": baseline, "long": long, "wide": wide},
+)
+Path("site/process/results.json").write_text(json.dumps(metrics, indent=2) + "\n")
+Path("site/network.glsl").write_text(export(weights))

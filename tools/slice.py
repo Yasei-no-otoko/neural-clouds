@@ -23,7 +23,7 @@ def sample(name, shape, step, channel=None):
 
 
 density = sample("cloud", (384, 128, 384), 32)
-detail = sample("detail", (96, 96, 96), 600 / 96)
+detail = sample("detail", (96, 96, 96), (12288 / 20) / 96)
 depth = sample("probes0", (192, 64, 192, 4), 64, 1)
 np.stack(
     [np.clip(1.4 * density - 0.84 * detail, 0, 255), depth], axis=-1

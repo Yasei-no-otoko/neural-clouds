@@ -40,6 +40,8 @@ function program(gl, fragmentSource) {
     'sunVolume',
     'seaShadow',
     'sunBlur',
+    'scratch',
+    'shape',
   ].entries()) {
     if (uniforms[name]) gl.uniform1i(uniforms[name], index);
   }
@@ -189,7 +191,7 @@ export function basis({ yaw, pitch, fov }) {
     f * Math.cos(a) * Math.cos(b),
   ];
 }
-const sunlight = [
+export const sunlight = [
   [-0.72, 0.57, Math.sqrt(1 - 0.72 ** 2 - 0.57 ** 2)],
   [0.13, 0.185, Math.sqrt(1 - 0.13 ** 2 - 0.185 ** 2)],
 ];
@@ -214,6 +216,7 @@ export async function createRenderer(canvas) {
     volume(gl, 'detail', 1, 96, 96, 96, false, true),
     volume(gl, 'probes0', 2, 192, 64, 192, true),
     volume(gl, 'probes1', 2, 192, 64, 192, true),
+    volume(gl,'shape',10,192,64,192,true),
   ]);
   const [cloud, network, finish, shadow, blur] = await shaders;
   const source = cloud.replace('// NETWORK', network);
