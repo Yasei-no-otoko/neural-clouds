@@ -118,8 +118,8 @@ four offline source listings as plain text. The lists live in
   staged images and tests the archives. Both bundles exclude video exports.
 - `npm run pages` stages the static site in a new directory under `data/` and
   prints its path. Run this in a Git checkout with the runtime assets installed.
-  The [Pages workflow](.github/workflows/pages.yml) deploys this directory when
-  a release is published or the workflow runs manually. When replacing the
+  The [Pages workflow](.github/workflows/pages.yml) deploys this directory on
+  pushes to `main` and manual runs from that branch. When replacing the
   grids, update the asset release tag and SHA-256 checksum in the workflow.
 
 ## Credits and license
