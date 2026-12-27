@@ -212,8 +212,8 @@ L = T Lsurface + (1 − T) Lair</code></pre>
               <caption>GPU time at 12.5 seconds</caption>
               <thead><tr><th>Lighting</th><th>Median</th><th>Change</th></tr></thead>
               <tbody>
-                <tr><th>First bounce</th><td id="base-time">0.727 ms</td><td>—</td></tr>
-                <tr><th>With network</th><td id="net-time">0.736 ms</td><td id="extra">+1.3%</td></tr>
+                <tr><th>First bounce</th><td id="base-time">0.702 ms</td><td>—</td></tr>
+                <tr><th>With network</th><td id="net-time">0.717 ms</td><td id="extra">+2.2%</td></tr>
               </tbody>
             </table>
             <p class="fine">Measured in Chromium on an NVIDIA RTX 5090 at 1280 × 720. I held the shot still, disabled adaptive resolution and timed 80 batches of 50 frames for each version, alternating the order. Both versions use the same ray spacing and paired light samples. Only the neural version reads the extra grid of slope and cover.</p>
@@ -222,12 +222,12 @@ L = T Lsurface + (1 − T) Lair</code></pre>
               <caption>GPU time during sunset</caption>
               <thead><tr><th>Resolution</th><th>Median</th><th>95th percentile</th></tr></thead>
               <tbody>
-                <tr><th>1920 × 1080</th><td id="sun-median-0">2.16 ms</td><td id="sun-p95-0">3.80 ms</td></tr>
-                <tr><th>3840 × 2160</th><td id="sun-median-1">3.57 ms</td><td id="sun-p95-1">5.44 ms</td></tr>
+                <tr><th>1920 × 1080</th><td id="sun-median-0">2.05 ms</td><td id="sun-p95-0">2.60 ms</td></tr>
+                <tr><th>3840 × 2160</th><td id="sun-median-1">3.41 ms</td><td id="sun-p95-1">4.72 ms</td></tr>
               </tbody>
             </table>
             <p class="fine">I sampled 120 evenly spaced frames from 20 to 24 seconds, three times per resolution. The tests used the same fixed step multiplier of 0.53 for both builds. The GPU timers include both shadow maps, light filtering, ray marching and the finishing pass. They exclude loading, browser UI and display refresh. <a href="benchmark.json">Raw timings ↗</a></p>
-            <p>I reran the previous version with the same benchmark. Its median sunset frame took 2.51 ms at 1080p and 4.38 ms at 4K. The new renderer skips empty sections of shadow rays, reuses framebuffer attachments across frames, and skips ocean and sky detail hidden behind opaque clouds. Together with the lighting changes, that brought the medians down by 14% and 18% in this test. <a href="previous-benchmark.json">Previous timings ↗</a></p>
+            <p>An earlier build took 2.51 ms at 1080p and 4.38 ms at 4K in the same sunset test. The current renderer skips empty sections of shadow rays, reuses framebuffer attachments across frames and skips ocean and sky detail hidden behind opaque clouds. I also changed the density field and lighting, so the timings reflect all of these changes together. <a href="previous-benchmark.json">Previous timings ↗</a></p>
             <p>Auto aims to keep the flight near or above 30 fps. It lowers the workload quickly below that range and waits for sustained headroom before adding samples. The moving sunset has its own budget. On a fast desktop Auto can match the ray spacing of High while sampling up to 1.3 times the screen resolution per axis. High allows 1.6 times. I haven’t tested a physical phone.</p>
             <p>The main limit is the fixed scene. The bank repeats every 12.288 km, and the shader draws the ocean and high wisps separately. A substantially different cloud field would need new light data and another training run.</p>
           </section>
