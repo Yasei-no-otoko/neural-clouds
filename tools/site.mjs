@@ -3,10 +3,10 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname } from 'node:path';
 import { createGzip } from 'node:zlib';
-import { assetsFile, grids, images, projectFile, sources, tourFile } from './assets.mjs';
+import { assetsFile, grids, images, openingFile, projectFile, sources, tourFile } from './assets.mjs';
 
 const root = new URL('../', import.meta.url);
-const downloads = new Set([tourFile, projectFile, assetsFile]);
+const downloads = new Set([tourFile, openingFile, projectFile, assetsFile]);
 const types = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css',

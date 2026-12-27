@@ -33,5 +33,6 @@ export const images = new Set([
 ]);
 
 export const tourFile = 'fast-clouds-2160x3840-60.mp4';
+export const openingFile = 'fast-clouds-first-light-2160x3840-60.mp4';
 export const projectFile = 'fast-clouds.zip';
 export const assetsFile = 'fast-clouds-assets.zip';

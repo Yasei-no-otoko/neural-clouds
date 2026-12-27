@@ -6,16 +6,18 @@ import { once } from 'node:events';
 import { mkdir, rename } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { launchBrowser, renderPage } from './headless.mjs';
-import { tourFile } from './assets.mjs';
-import { duration } from '../site/flight.js';
+import { openingFile, tourFile } from './assets.mjs';
+import { duration, shots } from '../site/flight.js';
 import { serveSite } from './site.mjs';
 
 const width = 2160,
   height = 3840,
   fps = 60,
   samples = 24;
-const frames = duration * fps;
-const output = 'data/exports/' + tourFile;
+const opening = process.argv[2] === '--opening';
+if (process.argv.length > (opening ? 3 : 2)) throw Error('Usage: npm run tour [-- --opening]');
+const frames = (opening ? shots[0].end : duration) * fps;
+const output = 'data/exports/' + (opening ? openingFile : tourFile);
 const partial = output.replace('.mp4', '.part.mp4');
 await mkdir('data/exports', { recursive: true });
 const encoder = spawn(

@@ -77,6 +77,10 @@ video uses the portrait camera path. A six-pixel white line moves from right
 to left during the lighting wipe (11.15–13.80 seconds). Controls and labels
 are hidden throughout.
 
+Use `npm run tour -- --opening` to render only the first five seconds to
+`data/exports/fast-clouds-first-light-2160x3840-60.mp4`. This leaves the
+full-length export in place.
+
 ## Source map
 
 | Directory | Contents |
