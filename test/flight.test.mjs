@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { divider, duration, pathAt, shotAt, shots } from '../site/flight.js';
-import { basis } from '../site/renderer.js';
+import { basis, projectLight, sunlight } from '../site/renderer.js';
 
-test('the portrait tour covers five shots at 60 fps without gaps', () => {
+test('the portrait tour covers six shots at 60 fps without gaps', () => {
   const frames = shots.map(() => 0);
   for (let i = 0; i < duration * 60; i++) {
     const t = i / 60;
@@ -13,10 +13,26 @@ test('the portrait tour covers five shots at 60 fps without gaps', () => {
     assert.ok([...pose.origin, ...basis(pose)].every(Number.isFinite));
     assert.ok(t >= shots[shot].start && t < shots[shot].end);
   }
-  assert.deepEqual(frames, [600, 300, 300, 240, 360]);
+  assert.deepEqual(frames, [300, 300, 300, 300, 240, 360]);
 });
 
-test('the lighting wipe runs right to left only in the second shot', () => {
+test('the opening tracks and pans left before cutting to the daylight passage', () => {
+  const aspect = 9 / 16;
+  const start = pathAt(0, aspect);
+  const end = pathAt(299 / 60, aspect);
+  assert.ok(end.origin[0] < start.origin[0] && end.yaw < start.yaw);
+  for (const pose of [start, end]) {
+    assert.equal(pose.dusk, 1);
+    const [x, y] = projectLight(basis(pose), sunlight[pose.dusk], aspect);
+    assert.ok(x > 0.4 && x < 0.5 && y > 0.5 && y < 0.6);
+  }
+  assert.deepEqual(projectLight(basis(end), [0, 0, -1], aspect), [-1, -1]);
+  const passage = pathAt(5, aspect);
+  assert.equal(passage.dusk, 0);
+  assert.ok(pathAt(599 / 60, aspect).origin[2] - passage.origin[2] > 2000);
+});
+
+test('the lighting wipe runs right to left only in the third shot', () => {
   assert.equal(divider(9.99), 0);
   assert.equal(divider(10), 1);
   assert.equal(divider(11.15), 1);

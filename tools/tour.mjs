@@ -116,6 +116,15 @@ async function renderFrames({ width, height, fps, samples, start, end, token }) 
         reset: j === 0,
         resolve: j === samples - 1,
       });
+    // Mark the lighting boundary on the resolved frame only. The white
+    // rule never enters the bloom pass or the next frame's history.
+    if (split > 0 && split < 1) {
+      const half = Math.round(width / 720);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(Math.round(width * split) - half, 0, 2 * half, height);
+      gl.clearBufferfv(gl.COLOR, 0, [1, 1, 1, 1]);
+      gl.disable(gl.SCISSOR_TEST);
+    }
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     if (gl.isContextLost() || gl.getError()) throw Error('Readback failed at frame ' + i);
     // The Blob snapshots the pixels and keeps raw bytes out of the DevTools protocol.

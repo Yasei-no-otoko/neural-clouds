@@ -136,7 +136,7 @@ timeline.oninput = () => seek(timeline.valueAsNumber);
 
 function compare() {
   manual = manual === null ? 0.5 : null;
-  suppressWipe = manual === null && shot === 1;
+  suppressWipe = manual === null && shots[shot]?.image === 'scatter';
   refresh();
 }
 $('compare').onclick = compare;
@@ -324,7 +324,7 @@ function resolution({ limit, samples }) {
   renderHeight = Math.max(1, Math.round(innerHeight * scale));
   renderer.resize(renderWidth, renderHeight);
 }
-function updateRate(now, running) {
+function updateRate(now, running, movingSun) {
   if (!running || seeking || !statsStart) {
     statsStart = running && !seeking ? now : 0;
     frames = 0;
@@ -333,7 +333,7 @@ function updateRate(now, running) {
   }
   if (statsStart && now - statsStart >= 600) {
     lastRate = (frames * 1000) / (now - statsStart);
-    if (quality === 'auto') adaptive.sample(shot === 3, lastRate);
+    if (quality === 'auto') adaptive.sample(movingSun, lastRate);
     statsStart = now;
     frames = 0;
   }
@@ -370,7 +370,7 @@ function animate(now) {
     resolution(config);
     renderer.draw(pose, { time: t, split, step: config.step, reset, still: stationary });
     reset = false;
-    updateRate(now, running);
+    updateRate(now, running, !!pose.sun);
   } else {
     statsStart = frames = 0;
   }

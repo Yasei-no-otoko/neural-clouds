@@ -215,6 +215,16 @@ export function basis({ yaw, pitch, fov }) {
     f * Math.cos(a) * Math.cos(b),
   ];
 }
+// Project a world-space light direction onto the film. The third basis
+// vector includes the focal length, unlike the two unit image axes.
+export function projectLight(camera, sun, aspect) {
+  const dot = (i, v) => camera[i] * v[0] + camera[i + 1] * v[1] + camera[i + 2] * v[2];
+  const z = dot(6, sun);
+  if (z <= 0) return [-1, -1];
+  const scale = (camera[6] ** 2 + camera[7] ** 2 + camera[8] ** 2) / z;
+  return [0.5 + (scale * dot(0, sun)) / aspect, 0.5 + scale * dot(3, sun)];
+}
+
 export const sunlight = [
   [-0.72, 0.57, Math.sqrt(1 - 0.72 ** 2 - 0.57 ** 2)],
   [0.13, 0.185, Math.sqrt(1 - 0.13 ** 2 - 0.185 ** 2)],
@@ -356,6 +366,9 @@ export async function createRenderer(canvas, offline = false) {
       gl.bindTexture(gl.TEXTURE_2D, write.texture);
       gl.generateMipmap(gl.TEXTURE_2D);
       gl.uniform1f(output.uniforms.warmth, pose.warmth ?? dusk);
+      const light =
+        dusk && (pose.warmth ?? dusk) < 1 ? projectLight(camera, sun, width / height) : [-1, -1];
+      gl.uniform2fv(output.uniforms.sunCenter, light);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.uniform2f(output.uniforms.displaySize, canvas.width, canvas.height);
       gl.drawArrays(gl.TRIANGLES, 0, 3);

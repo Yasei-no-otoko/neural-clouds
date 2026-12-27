@@ -20,7 +20,7 @@ body {
   height: 100%;
 }
 #stage {
-  background: center center / cover no-repeat url(volumes/passage.webp);
+  background: center center / cover no-repeat url(volumes/dawn.webp);
 }
 #stage::after {
   content: '';

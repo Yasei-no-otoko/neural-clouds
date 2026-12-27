@@ -36,12 +36,14 @@ float cirrus(vec3 rd){
     vec2 p = rd.xz/(.12+max(0.,rd.y));
     p.x*=1.-2.*dusk;
     p = mat2(.93,.37,-.37,.93)*p*vec2(1.48,4.8);
+    float morning=dusk*(1.-warmth);
+    if(morning>0.) p+=morning*vec2(1.6,2.8)*noise(p*.38);
     vec2 wind=vec2(time*.016,0.);
     p+=vec2(1.12,1.47)*noise(.68*p+wind)+.38*noise(1.43*p);
     float f = noise(p);
     p.x*=.62;
     f+=.47*noise(p*3.15+wind)+.26*noise(p*7.8)+.15*noise(p*16.)+.085*noise(p*32.);
-    return smoothstep(1.038-.224*dusk,1.75-.212*dusk,f)*smoothstep(.012,.24,rd.y);
+    return smoothstep(1.038-.224*dusk*warmth,1.75-.212*dusk*warmth,f)*smoothstep(.012,.24,rd.y);
 }
 vec3 airLight(vec3 rd,float mu,vec3 air){
     float y=max(rd.y,0.);
@@ -50,7 +52,7 @@ vec3 airLight(vec3 rd,float mu,vec3 air){
     vec3 blue=mix(middle,top,smoothstep(.06,.9,y));
     blue=mix(air,blue,1.-exp(-y*6.7));
     float haze=pow(max(mu,0.),6.);
-    blue+=vec3(.051,.033,.024)*haze+vec3(.19,.122,.06)*dusk*pow(max(mu,0.),15.);
+    blue+=vec3(.051,.033,.024)*haze+vec3(.19,.122,.06)*dusk*warmth*pow(max(mu,0.),15.);
     // Rays looking down have progressively less bright horizon haze.
     vec3 lower=mix(vec3(.39,.557,.746),vec3(.469,.45,.455),warmth);
     return min(vec3(1.),mix(blue,lower,smoothstep(.0,.48,-rd.y)));
@@ -140,6 +142,8 @@ void main(){
     float hg2=.9*hg(mu,.78)+.1*hg(mu,-.24);
     float angle=sqrt(.5*(1.-mu));
     float glow=pow(max(mu,0.),12.);
+    // The opening shares the low sun volume with the final shot, in cooler air.
+    float morning=dusk*(1.-warmth);
     float seaDist=origin.y/max(-rd.y,1e-6);
     vec3 air=mix(vec3(.742,.837,.916),vec3(.824,.79,.736),dusk)
             +vec3(.147,.099,.059)*glow;
@@ -160,9 +164,11 @@ void main(){
         diffuse*=mix(vec3(1.),vec3(1.44,.89,.44),warmth);
         skylight*=mix(vec3(1.),vec3(1.09,.995,.96),warmth);
     }
-    vec3 ambient=mix(vec3(.005,.017,.058),vec3(.026,.037,.058),dusk);
+    vec3 ambient=mix(vec3(.0013,.006,.039),vec3(.026,.037,.058),dusk);
     vec3 scatteredSun=diffuse*.53;
     vec3 scatteredSky=skylight*.94;
+    scatteredSky*=1.-.22*morning;
+    scatteredSun*=mix(vec3(1.),vec3(.68,.74,.82),morning);
 #ifdef REFERENCE
     // Reference mode 2 retains the live first bounce for an indirect-only test.
     if(reference==1 || reference==3)end=0.;
@@ -233,10 +239,17 @@ void main(){
     clouds+=mix(vec3(-.016,-.005,.019),vec3(.027,.022,.013),highlight)*(1.-dusk);
     clouds+=mix(vec3(-.01,-.005,.018),vec3(.026,.021,.018),highlight)*dusk;
     if(moving)clouds+=vec3(.049,.009,-.055)*warmth*(.24+.76*highlight);
-    clouds=aerial(clouds,medium,cloudDist,rd.y);
+    // Use blue skylight near the bank and converge to the horizon airlight
+    // at distance. This illumination is shared by both sides of the wipe.
+    float nearSky = (1.-warmth)*(1.-smoothstep(2000.,13500.,cloudDist));
+    vec3 skyFill = mix(vec3(.174,.441,.63),vec3(.047,.289,.771),smoothstep(-.08,.27,rd.y));
+    skyFill=mix(skyFill,vec3(.475,.554,.654),morning);
+    vec3 localAir = mix(medium,skyFill,nearSky);
+    clouds=aerial(clouds,localAir,cloudDist,rd.y);
     clouds=mix(clouds,background,smoothstep(18000.,horizon,cloudDist));
     vec3 rgb=mix(clouds,min(background,vec3(2.)),T);
-    rgb+=vec3(1.,.817,.612)*pow(max(0.,mu),65.)*(.053+dusk*.083);
+    rgb+=vec3(1.,.817,.612)*pow(max(0.,mu),65.)*(.053+dusk*.083)*mix(1.,T,morning);
+    rgb+=morning*vec3(.196,.137,.072)*smoothstep(.7,1.,clouds.r)*alpha;
     float sunSpot=1.-smoothstep(.000028,.000054,2.-2.*mu);
     // Leave headroom for the halo. The sun disk and the bright crests
     // should still stand out from the sky after the bloom pass.
@@ -247,6 +260,8 @@ void main(){
     // silhouette. History uses the same reprojection as the displayed color.
     float luminous=smoothstep(.81,1.13,dot(rgb,vec3(.32,.55,.13)));
     luminous+=smoothstep(1.8,7.,sum.r)*.55;
+    // Only unoccluded sky can contribute to the glare around the disk.
+    luminous+=morning*T*pow(max(mu,0.),145.)*2.9;
     rgb=min(rgb,vec3(1.35));
     float depth=mix(min(seaDist,60000.),cloudDist,smoothstep(.025,.5,alpha));
     // Reproject the depth of the visible scattering lobe to the last camera.
