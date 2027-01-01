@@ -1,18 +1,25 @@
 // Offline baker. Positions in metres, Y up. X and Z tile every 12,288 m.
-#include <cuda_runtime.h>
+#include "gpu_backend.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include <chrono>
+#include <cerrno>
+#if defined(_WIN32)
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 using std::string;
 using std::vector;
-#define CUDA(call)                                                                                 \
+#define GPU(call)                                                                                 \
     do {                                                                                           \
-        cudaError_t status = call;                                                                 \
-        if (status != cudaSuccess) {                                                               \
-            fprintf(stderr, "%s:%d %s\n", __FILE__, __LINE__, cudaGetErrorString(status));         \
+        GP(Error_t) status = call;                                                                 \
+        if (status != GP(Success)) {                                                               \
+            fprintf(stderr, "%s:%d %s\n", __FILE__, __LINE__, GP(GetErrorString)(status));         \
             exit(1);                                                                               \
         }                                                                                          \
     } while (0)
@@ -108,8 +115,9 @@ D V turbulence(V p, int scale) {
              noise(p + v(.55, .24, .81), scale));
 }
 
-__global__ void density(unsigned char *out, Puff *puffs, int count) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
+__global__ void density(unsigned char *out, Puff *puffs, int count, int begin, int end) {
+    int i = begin + blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= end) return;
     V p = position(i), t = p * (1 / L);
     out[i] = 0;
     if (p.y < 395 || p.y > 3980) return;
@@ -135,8 +143,9 @@ __global__ void density(unsigned char *out, Puff *puffs, int count) {
     out[i] = __saturatef(rho) * 255 + .5f;
 }
 
-__global__ void detail(unsigned char *out) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
+__global__ void detail(unsigned char *out, int begin, int end) {
+    int i = begin + blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= end) return;
     V t = v(i % F + .5f, (i / F) % F + .5f, i / (F * F) + .5f) * (1.f / F);
     V w = t + turbulence(t, 7) * .029f + turbulence(t, 16) * .014f;
     float s = .55f + (worley(w, 6) - .52f) * .83f + (worley(w, 13) - .52f) * .56f +
@@ -144,24 +153,27 @@ __global__ void detail(unsigned char *out) {
     out[i] = __saturatef(s) * 255 + .5f;
 }
 
+#include "volume_texture.cuh"
+
 struct Scene {
-    cudaTextureObject_t field, fine, tau, aux, shape;
+    GpuTexture field, fine, tau, aux, shape;
     V sun;
 
     D float rho(V p) {
-        float d = tex3D<float>(field, p.x / L, p.y / H, p.z / L);
+        float d = sample3D<float>(field, p.x / L, p.y / H, p.z / L);
         if (d <= .0001f) return 0;
-        float r = tex3D<float>(fine, 20 * p.x / L, 20 * p.y / L, 20 * p.z / L);
+        float r = sample3D<float>(fine, 20 * p.x / L, 20 * p.y / L, 20 * p.z / L);
         return __saturatef(1.4f * d - .84f * r);
     }
 
-    D float depth(V p) { return tex3D<float>(tau, p.x / L, p.y / H, p.z / L); }
+    D float depth(V p) { return sample3D<float>(tau, p.x / L, p.y / H, p.z / L); }
 
-    D float4 probe(V p) { return tex3D<float4>(aux, p.x / L, p.y / H, p.z / L); }
+    D float4 probe(V p) { return sample3D<float4>(aux, p.x / L, p.y / H, p.z / L); }
 };
 
-__global__ void bakeDepth(Scene scene, float *tau) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
+__global__ void bakeDepth(Scene scene, float *tau, int begin, int end) {
+    int i = begin + blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= end) return;
     V p = position(i);
     float sum = 0;
     for (float t = 4; p.y + t * scene.sun.y < H; t += 8)
@@ -195,9 +207,9 @@ struct Sample {
     V p, ray;
 };
 
-__global__ void points(Scene s, Sample *samples, float *x, int light) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= count) return;
+__global__ void points(Scene s, Sample *samples, float *x, int light, int begin, int end) {
+    int i = begin + blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= end) return;
     unsigned rng = hash(i + 1043 + light * count) | 1;
     V p;
     float rho;
@@ -230,7 +242,7 @@ __global__ void points(Scene s, Sample *samples, float *x, int light) {
     f[5] = p.y / H;
     f[6] = sqrtf(fmaxf(0, 1 - mu) * .5f);
     f[7] = s.sun.y;
-    float4 shape = tex3D<float4>(s.shape, p.x / L, p.y / H, p.z / L);
+    float4 shape = sample3D<float4>(s.shape, p.x / L, p.y / H, p.z / L);
     V n = v(shape.x - .5f, shape.y - .5f, shape.z - .5f);
     f[8] = dot(n, s.sun);
     f[9] = dot(n, ray);
@@ -300,14 +312,14 @@ template <int limit, bool exact = false> D float2 path(Scene s, Sample sample, u
 
 // Use independent batches so long walks do not stall a whole block of 1024.
 template <int paths, int limit>
-__global__ void trace(Scene scene, Sample *samples, float *data, int light) {
-    int i = blockIdx.x;
+__global__ void trace(Scene scene, Sample *samples, float *data, int light, int begin) {
+    int i = begin + blockIdx.x;
     unsigned index = (i + count * light) * paths + blockIdx.y * threads + threadIdx.x;
     unsigned seed = hash(index + 481121);
     float2 val = path<limit>(scene, samples[i], seed ? seed : 1);
     for (int shift = 16; shift > 0; shift /= 2) {
-        val.x += __shfl_down_sync(0xffffffff, val.x, shift);
-        val.y += __shfl_down_sync(0xffffffff, val.y, shift);
+        val.x += shuffleDown32(val.x, shift);
+        val.y += shuffleDown32(val.y, shift);
     }
     if ((threadIdx.x & 31) == 0) {
         atomicAdd(&data[i * columns + 12], val.x / paths);
@@ -317,7 +329,7 @@ __global__ void trace(Scene scene, Sample *samples, float *data, int light) {
 
 template <typename T> T *alloc(size_t n) {
     T *p;
-    CUDA(cudaMalloc(&p, n * sizeof(T)));
+    GPU(GP(Malloc)(&p, n * sizeof(T)));
     return p;
 }
 
@@ -337,56 +349,150 @@ template <typename T> vector<T> read(string name) {
 
 template <typename T> void save(string name, T *d, int n) {
     vector<T> v(n);
-    CUDA(cudaGetLastError());
-    CUDA(cudaMemcpy(v.data(), d, sizeof(T) * n, cudaMemcpyDeviceToHost));
+    GPU(GP(GetLastError)());
+    GPU(GP(Memcpy)(v.data(), d, sizeof(T) * n, GP(MemcpyDeviceToHost)));
     FILE *f = fopen(name.c_str(), "wb");
     if (!f || fwrite(v.data(), sizeof(T), n, f) != size_t(n)) exit(1);
     fclose(f);
 }
 
 template <typename T>
-cudaTextureObject_t texture(string name, int w, int h, int depth, bool tileY = false) {
-    auto input = read<T>(name);
-    if (input.size() != w * h * depth) exit(1);
-    auto channel = cudaCreateChannelDesc<T>();
-    cudaExtent size = make_cudaExtent(w, h, depth);
-    cudaArray_t a;
-    CUDA(cudaMalloc3DArray(&a, &channel, size));
-    cudaMemcpy3DParms copy{};
-    copy.srcPtr = make_cudaPitchedPtr(input.data(), sizeof(T) * w, w, h);
+GpuTexture uploadTexture(const vector<T>& input, int w, int h, int depth, bool tileY = false) {
+    if (input.size() != size_t(w) * h * depth) exit(1);
+    GpuTexture result{};
+    result.w=w; result.h=h; result.d=depth; result.tileY=tileY;
+    result.format=std::is_same_v<T,unsigned char>?0:(std::is_same_v<T,float>?1:2);
+    auto software=[&]() {
+        auto p=alloc<T>(input.size());
+        GPU(GP(Memcpy)(p,input.data(),input.size()*sizeof(T),GP(MemcpyHostToDevice)));
+        result.linear=p;
+        printf("Texture %dx%dx%d: software trilinear\n",w,h,depth);
+        return result;
+    };
+    string mode=std::getenv("NC_TEXTURE_MODE")?std::getenv("NC_TEXTURE_MODE"):"auto";
+    if (mode != "auto" && mode != "native" && mode != "software") {
+        fprintf(stderr,"NC_TEXTURE_MODE must be auto, native or software\n"); exit(2);
+    }
+    if(mode=="software") return software();
+#if defined(__HIPCC__)
+    int available=0, device=0;
+    GPU(GP(GetDevice)(&device));
+    auto imageStatus=hipDeviceGetAttribute(&available,hipDeviceAttributeImageSupport,device);
+    if (mode=="auto" && (imageStatus==hipErrorNotSupported || (imageStatus==hipSuccess && !available)))
+        return software();
+    GPU(imageStatus);
+#endif
+    auto channel = GP(CreateChannelDesc)<T>();
+    GP(Extent) size = GP_MAKE(Extent)(w, h, depth);
+    GP(Array_t) a;
+    auto status=GP(Malloc3DArray)(&a, &channel, size, 0);
+    if(mode=="auto" && status==GP(ErrorNotSupported)) return software();
+    GPU(status);
+    GP(Memcpy3DParms) copy{};
+    copy.srcPtr = GP_MAKE(PitchedPtr)(const_cast<T*>(input.data()), sizeof(T) * w, w, h);
     copy.dstArray = a;
     copy.extent = size;
-    copy.kind = cudaMemcpyHostToDevice;
-    CUDA(cudaMemcpy3D(&copy));
-    cudaResourceDesc res{};
-    res.resType = cudaResourceTypeArray;
+    copy.kind = GP(MemcpyHostToDevice);
+    status=GP(Memcpy3D)(&copy);
+    if(mode=="auto" && status==GP(ErrorNotSupported)) { GPU(GP(FreeArray)(a)); return software(); }
+    GPU(status);
+    GP(ResourceDesc) res{};
+    res.resType = GP(ResourceTypeArray);
     res.res.array.array = a;
-    cudaTextureDesc tex{};
+    GP(TextureDesc) tex{};
     tex.normalizedCoords = true;
-    tex.addressMode[0] = tex.addressMode[2] = cudaAddressModeWrap;
-    tex.addressMode[1] = tileY ? cudaAddressModeWrap : cudaAddressModeClamp;
-    tex.filterMode = cudaFilterModeLinear;
-    tex.readMode = channel.f == cudaChannelFormatKindFloat ? cudaReadModeElementType
-                                                           : cudaReadModeNormalizedFloat;
-    cudaTextureObject_t t;
-    CUDA(cudaCreateTextureObject(&t, &res, &tex, nullptr));
-    return t;
+    tex.addressMode[0] = tex.addressMode[2] = GP(AddressModeWrap);
+    tex.addressMode[1] = tileY ? GP(AddressModeWrap) : GP(AddressModeClamp);
+    tex.filterMode = GP(FilterModeLinear);
+    tex.readMode = channel.f == GP(ChannelFormatKindFloat) ? GP(ReadModeElementType)
+                                                           : GP(ReadModeNormalizedFloat);
+    GP(TextureObject_t) t;
+    status=GP(CreateTextureObject)(&t, &res, &tex, nullptr);
+    if(mode=="auto" && status==GP(ErrorNotSupported)) { GPU(GP(FreeArray)(a)); return software(); }
+    GPU(status);
+    result.native=t;
+    printf("Texture %dx%dx%d: native image object\n",w,h,depth);
+    return result;
+}
+
+template <typename T>
+GpuTexture loadTexture(string name, int w, int h, int depth, bool tileY = false) {
+    return uploadTexture(read<T>(name), w, h, depth, tileY);
+}
+
+// Bound individual dispatches on the Windows WDDM driver (no OS/TDR changes).
+// All kernel indices and RNG seeds remain the original global indices.
+int dispatchChunk(const char* key, int total, int hipDefault, int cudaDefault) {
+#if defined(__HIPCC__)
+    int result = hipDefault;
+#else
+    int result = cudaDefault;
+#endif
+    if (const char* value = std::getenv(key)) {
+        char* end = nullptr;
+        errno = 0;
+        long n = std::strtol(value, &end, 10);
+        if (errno || end == value || *end || n < 1 || n > total) {
+            fprintf(stderr, "Invalid %s (expected 1..%d)\n", key, total);
+            exit(2);
+        }
+        result = static_cast<int>(n);
+    }
+    return std::min(result, total);
+}
+
+template<typename Launch>
+void dispatchRange(const char* name, int total, int chunk, Launch launch) {
+    auto start = std::chrono::steady_clock::now();
+    for (int begin = 0; begin < total; begin += chunk) {
+        int end = std::min(total, begin + chunk);
+        launch(begin, end);
+        GPU(GP(GetLastError)());
+        GPU(GP(DeviceSynchronize)());
+    }
+    double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    printf("%s: %d items, chunk %d, %.6f s synchronized wall\n", name, total, chunk, seconds);
+    fflush(stdout);
+}
+
+void reportDevice() {
+    int device;
+    GpuDeviceProp prop{};
+    GPU(GP(GetDevice)(&device));
+    GPU(GP(GetDeviceProperties)(&prop, device));
+    int version;
+    GPU(GP(RuntimeGetVersion)(&version));
+    printf("%s device %d: %s, wave size %d, runtime %d\n",
+           GPU_BACKEND_NAME, device, prop.name, prop.warpSize, version);
+#if defined(_WIN32) && defined(__HIPCC__)
+    char modulePath[32768]{};
+    HMODULE mod = GetModuleHandleA("amdhip64_7.dll");
+    if (mod && GetModuleFileNameA(mod, modulePath, sizeof modulePath))
+        printf("Loaded HIP DLL: %s\n", modulePath);
+#endif
+    fflush(stdout);
 }
 
 #include "reference.cuh"
+#include "selftest.cuh"
 
 int main(int argc, char **argv) {
     const string folder = "data/volumes/";
     if (argc < 2) return 1;
     string mode = argv[1];
+    if (mode == "device-info") { reportDevice(); return 0; }
+    if (mode == "self-test") { reportDevice(); return selfTest(); }
+    reportDevice();
     if (mode == "density") {
         auto h = read<Puff>("data/puffs.bin");
         auto p = alloc<Puff>(h.size());
-        CUDA(cudaMemcpy(p, h.data(), sizeof(Puff) * h.size(), cudaMemcpyHostToDevice));
+        GPU(GP(Memcpy)(p, h.data(), sizeof(Puff) * h.size(), GP(MemcpyHostToDevice)));
         auto d = alloc<unsigned char>(N);
-        density<<<N / 256, 256>>>(d, p, h.size());
+        dispatchRange("density", N, dispatchChunk("NC_DENSITY_CHUNK", N, 16384, N),
+            [&](int begin, int end) { density<<<(end - begin + 255) / 256, 256>>>(d, p, h.size(), begin, end); });
         save(folder + "cloud.bin", d, N);
-        detail<<<F * F * F / 256, 256>>>(d);
+        dispatchRange("detail", F * F * F, dispatchChunk("NC_DETAIL_CHUNK", F * F * F, 65536, F * F * F),
+            [&](int begin, int end) { detail<<<(end - begin + 255) / 256, 256>>>(d, begin, end); });
         save(folder + "detail.bin", d, F * F * F);
         return 0;
     }
@@ -395,8 +501,8 @@ int main(int argc, char **argv) {
     string index = argv[2];
     int light = std::stoi(index);
     Scene s{};
-    s.field = texture<unsigned char>(folder + "cloud.bin", X, Y, Z);
-    s.fine = texture<unsigned char>(folder + "detail.bin", F, F, F, true);
+    s.field = loadTexture<unsigned char>(folder + "cloud.bin", X, Y, Z);
+    s.fine = loadTexture<unsigned char>(folder + "detail.bin", F, F, F, true);
     const V suns[] = {make_float3(-.72f, .57f, sqrtf(1 - .72f * .72f - .57f * .57f)),
                       make_float3(.13f, .185f, sqrtf(1 - .13f * .13f - .185f * .185f)),
                       make_float3(-.65f, .735f, sqrtf(1 - .65f * .65f - .735f * .735f)),
@@ -405,21 +511,25 @@ int main(int argc, char **argv) {
     s.sun = suns[light];
     if (mode == "depth") {
         auto tau = alloc<float>(N);
-        bakeDepth<<<N / 128, 128>>>(s, tau);
+        dispatchRange("depth", N, dispatchChunk("NC_DEPTH_CHUNK", N, 8192, N),
+            [&](int begin, int end) { bakeDepth<<<(end - begin + 127) / 128, 128>>>(s, tau, begin, end); });
         save("data/depth.bin", tau, N);
     } else if (mode == "trace" || mode == "control") {
-        s.tau = texture<float>("data/depth.bin", X, Y, Z);
-        s.aux = texture<uchar4>((light < 2 ? folder : "data/") + "probes" + index + ".bin", X / 2,
+        s.tau = loadTexture<float>("data/depth.bin", X, Y, Z);
+        s.aux = loadTexture<uchar4>((light < 2 ? folder : "data/") + "probes" + index + ".bin", X / 2,
                                 Y / 2, Z / 2);
-        s.shape = texture<uchar4>(folder + "shape.bin", X / 2, Y / 2, Z / 2);
+        s.shape = loadTexture<uchar4>(folder + "shape.bin", X / 2, Y / 2, Z / 2);
         auto data = alloc<float>(columns * count);
-        CUDA(cudaMemset(data, 0, sizeof(float) * columns * count));
+        GPU(GP(Memset)(data, 0, sizeof(float) * columns * count));
         auto samples = alloc<Sample>(count);
-        points<<<(count + 127) / 128, 128>>>(s, samples, data, light);
+        dispatchRange("points", count, dispatchChunk("NC_POINTS_CHUNK", count, 4096, count),
+            [&](int begin, int end) { points<<<(end - begin + 127) / 128, 128>>>(s, samples, data, light, begin, end); });
         if (mode == "control") {
-            trace<256, 512><<<dim3(count, 256 / threads), threads>>>(s, samples, data, light);
+            dispatchRange("control", count, dispatchChunk("NC_CONTROL_CHUNK", count, 32, count),
+                [&](int begin, int end) { trace<256, 512><<<dim3(end - begin, 256 / threads), threads>>>(s, samples, data, light, begin); });
         } else {
-            trace<2048, 2048><<<dim3(count, 2048 / threads), threads>>>(s, samples, data, light);
+            dispatchRange("trace", count, dispatchChunk("NC_TRACE_CHUNK", count, 16, count),
+                [&](int begin, int end) { trace<2048, 2048><<<dim3(end - begin, 2048 / threads), threads>>>(s, samples, data, light, begin); });
         }
         save((mode == "control" ? "data/control" : "data/train") + index + ".bin", data,
              columns * count);

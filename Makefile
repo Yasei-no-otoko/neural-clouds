@@ -11,7 +11,7 @@ volumes bake: data/bin/cloud
 	$(PYTHON) offline/bake.py $(BAKE_FLAGS)
 	$(PYTHON) offline/slice.py
 
-data/bin/cloud: offline/cloud.cu offline/reference.cuh
+data/bin/cloud: offline/cloud.cu offline/reference.cuh offline/gpu_backend.h offline/volume_texture.cuh offline/selftest.cuh
 	mkdir -p data/bin
 	$(NVCC) -O3 --use_fast_math -std=c++17 -arch=$(CUDA_ARCH) $< -o $@
 
@@ -20,3 +20,11 @@ train:
 
 reference: data/bin/cloud
 	node offline/reference.mjs
+HIPCC ?= hipcc
+HIP_ARCH ?= gfx1151
+.PHONY: hip
+hip: data/bin/cloud-hip
+
+data/bin/cloud-hip: offline/cloud.cu offline/reference.cuh offline/gpu_backend.h offline/volume_texture.cuh offline/selftest.cuh
+	mkdir -p data/bin
+	$(HIPCC) -x hip -O3 -ffast-math -std=c++17 --offload-arch=$(HIP_ARCH) $< -o $@

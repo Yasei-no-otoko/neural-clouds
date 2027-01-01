@@ -97,3 +97,64 @@ every variant. It replaces either the entire cloud lighting calculation or
 only indirect light with the path-traced result. It writes the lossless WebP
 pairs and [comparison metrics](../site/process/comparison.json). Errors use
 display-channel values in pixels with at least 50% cloud opacity.
+
+## AMD Radeon HIP backend (experimental)
+
+This fork retains the NVIDIA CUDA backend and ports the offline volume
+generator, depth integration, training-point and reference path-tracing
+kernels to HIP. The browser renderer and trained weights remain WebGL 2.
+The upstream project is an independent, compact procedural-cloud
+implementation inspired by Kallweit et al.'s
+[Deep Scattering](https://arxiv.org/abs/1709.05418), not a reproduction of
+the original paper's training data or larger network. The upstream MIT
+license and bundled Inter font's SIL OFL terms remain unchanged.
+
+### Build on Windows (ROCm 10.4 / gfx1151)
+
+Use the matching TheRock Windows HIP compiler/runtime wheels already
+installed for Python 3.13; no CUDA toolkit or system driver changes are
+required. The build script hard-links matching SDK DLLs into the ignored
+output directory so the executable does not accidentally load an older
+system HIP runtime.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File offline/build-hip.ps1
+$env:NEURAL_CLOUDS_GENERATOR = (Resolve-Path data/bin/cloud-hip.exe).Path
+# Execute only when the GPU is idle.
+& $env:NEURAL_CLOUDS_GENERATOR device-info
+& $env:NEURAL_CLOUDS_GENERATOR self-test
+$env:NC_TEXTURE_MODE = "software"
+& $env:NEURAL_CLOUDS_GENERATOR self-test
+Remove-Item Env:NC_TEXTURE_MODE
+```
+
+Linux HIP SDK: `make hip HIP_ARCH=gfx1151`, then set
+`NEURAL_CLOUDS_GENERATOR=data/bin/cloud-hip` when invoking the Python or
+Node workflows below. CUDA remains the default `make volumes` path.
+
+The test checks normalized 3D R8, RGBA8 and R32F interpolation, wrap/clamp,
+32-lane shuffle reductions, synthetic volume/depth/point kernels, and a
+small path-traced reference. GPU timing and image/quality equivalence to
+CUDA are not claimed until actual runtime tests pass. The initial
+Windows gfx1151 executable was compiled successfully; GPU execution was
+deferred to avoid competing with another benchmark.
+
+The port fixes texture sampling conventions and explicit 32-lane shuffle
+width. On HIP, `NC_TEXTURE_MODE=auto` uses native texture sampling if
+supported, otherwise linear-memory trilinear interpolation; use
+`native` or `software` for diagnostics. The fallback may differ slightly
+from hardware fixed-point interpolation. HIP dispatches long kernels in
+bounded, synchronised chunks to reduce Windows WDDM timeout risk.
+Advanced users may override positive chunk sizes with
+`NC_DENSITY_CHUNK`, `NC_DETAIL_CHUNK`, `NC_DEPTH_CHUNK`,
+`NC_POINTS_CHUNK`, `NC_TRACE_CHUNK`, `NC_CONTROL_CHUNK`,
+`NC_PRIMARY_CHUNK` and `NC_RENDER_CHUNK` within their workload limits.
+
+After both texture modes pass, use the existing official runtime assets
+if available, or execute `python offline/bake.py --volumes-only` and
+`python offline/slice.py` (approximately 49 MB runtime volume output).
+For a small camera/reference check, start the upstream local server,
+set BASE_URL and run `node offline/reference.mjs 8 1 14`; the default
+1152-pixel reference and full training bake are expensive, not smoke tests.
+Generated volumes, training records, reference images, DLLs, and binaries
+are ignored, not committed.

@@ -1,6 +1,7 @@
 """Build a periodic cumulus field, its light probes, and the training set."""
 
 import argparse
+import os
 import subprocess
 from pathlib import Path
 
@@ -18,7 +19,7 @@ args = parser.parse_args()
 root = Path("data")
 volumes = root / "volumes"
 volumes.mkdir(exist_ok=True, parents=True)
-generator = root / "bin/cloud"
+generator = Path(os.environ.get("NEURAL_CLOUDS_GENERATOR", str(root / ("bin/cloud-hip.exe" if os.name == "nt" else "bin/cloud")))).resolve()
 rng = np.random.default_rng(790)
 puffs = []
 

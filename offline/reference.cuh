@@ -10,9 +10,9 @@ struct Camera {
 // Find the integral of opacity and sample the distribution of first collisions
 // conditional on interacting with cloud. Each depth stratum gets one hit.
 // Separating coverage from lighting keeps noise out of the silhouettes.
-__global__ void primary(Scene s, Camera c, Sample *samples, float2 *moments) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= c.width * c.height * subpixels) return;
+__global__ void primary(Scene s, Camera c, Sample *samples, float2 *moments, int begin, int finish) {
+    int i = begin + blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= finish) return;
     int pixel = i / subpixels;
     float x = (pixel % c.width + .25f + .5f * (i & 1) - .5f * c.width) / c.height;
     float y = (pixel / c.width + .25f + .5f * ((i >> 1) & 1) - .5f * c.height) / c.height;
@@ -72,10 +72,10 @@ __global__ void illuminate(Scene scene, Sample *samples, float2 *moments, float4
     unsigned rng = hash((i * 32u + lane) ^ hash(batch + 5989));
     float2 val = path<4096, true>(scene, sample, rng ? rng : 1);
     for (int shift = 8; shift > 0; shift /= 2) {
-        val.x += __shfl_down_sync(0xffffffff, val.x, shift);
-        val.y += __shfl_down_sync(0xffffffff, val.y, shift);
+        val.x += shuffleDown32(val.x, shift);
+        val.y += shuffleDown32(val.y, shift);
     }
-    float bx = __shfl_sync(0xffffffff, val.x, 16), by = __shfl_sync(0xffffffff, val.y, 16);
+    float bx = shuffle32(val.x, 16), by = shuffle32(val.y, 16);
     if (!lane) {
         float4 total = sums[i];
         total.x += alpha * val.x / 16;
@@ -119,24 +119,28 @@ int reference(int argc, char **argv, string folder) {
     Camera camera = {vec(6), vec(9), vec(12), vec(15), w, h};
     Scene s{};
     s.sun = vec(18);
-    s.field = texture<unsigned char>(folder + "cloud.bin", X, Y, Z);
-    s.fine = texture<unsigned char>(folder + "detail.bin", F, F, F, true);
-    s.aux = texture<uchar4>(folder + "probes0.bin", X / 2, Y / 2, Z / 2);
+    s.field = loadTexture<unsigned char>(folder + "cloud.bin", X, Y, Z);
+    s.fine = loadTexture<unsigned char>(folder + "detail.bin", F, F, F, true);
+    s.aux = loadTexture<uchar4>(folder + "probes0.bin", X / 2, Y / 2, Z / 2);
     int n = w * h;
     Sample *samples = alloc<Sample>(n * hits);
     auto moments = alloc<float2>(n * subpixels);
     auto sums = alloc<float4>(n * hits);
     auto direct = alloc<float>(n * hits);
     auto result = alloc<float4>(n), extra = alloc<float4>(n);
-    CUDA(cudaMemset(direct, 0, sizeof(float) * n * hits));
-    CUDA(cudaMemset(sums, 0, sizeof(float4) * n * hits));
-    primary<<<(n * subpixels + 127) / 128, 128>>>(s, camera, samples, moments);
-    const int chunk = 262144;
+    GPU(GP(Memset)(direct, 0, sizeof(float) * n * hits));
+    GPU(GP(Memset)(sums, 0, sizeof(float4) * n * hits));
+    dispatchRange("primary", n * subpixels,
+        dispatchChunk("NC_PRIMARY_CHUNK", n * subpixels, 1024, n * subpixels),
+        [&](int begin, int end) { primary<<<(end - begin + 127) / 128, 128>>>(s, camera, samples, moments, begin, end); });
+    const int chunk = dispatchChunk("NC_RENDER_CHUNK", n * hits, 128, 262144);
     for (int batch = 0; batch < batches; batch++) {
         for (int i = 0; i < n * hits; i += chunk) {
             int end = std::min(n * hits, i + chunk);
             illuminate<<<(end - i + 3) / 4, 128>>>(s, samples, moments, sums, direct, i, end,
                                                    batch);
+            GPU(GP(GetLastError)());
+            GPU(GP(DeviceSynchronize)());
         }
         resolve<<<(n + 127) / 128, 128>>>(n, batch + 1, moments, sums, direct, result, extra);
         save(name + ".bin", result, n);
