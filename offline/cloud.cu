@@ -497,7 +497,10 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (mode == "render") return reference(argc, argv, folder);
-    if (argc != 3) return 1;
+    bool sampleMode = mode == "trace-sample" || mode == "control-sample";
+    if (argc != (sampleMode ? 4 : 3)) return 1;
+    int sampleCount = sampleMode ? std::stoi(argv[3]) : count;
+    if (sampleCount < 1 || sampleCount > count) return 1;
     string index = argv[2];
     int light = std::stoi(index);
     Scene s{};
@@ -514,25 +517,26 @@ int main(int argc, char **argv) {
         dispatchRange("depth", N, dispatchChunk("NC_DEPTH_CHUNK", N, 8192, N),
             [&](int begin, int end) { bakeDepth<<<(end - begin + 127) / 128, 128>>>(s, tau, begin, end); });
         save("data/depth.bin", tau, N);
-    } else if (mode == "trace" || mode == "control") {
+    } else if (mode == "trace" || mode == "control" || sampleMode) {
         s.tau = loadTexture<float>("data/depth.bin", X, Y, Z);
         s.aux = loadTexture<uchar4>((light < 2 ? folder : "data/") + "probes" + index + ".bin", X / 2,
                                 Y / 2, Z / 2);
         s.shape = loadTexture<uchar4>(folder + "shape.bin", X / 2, Y / 2, Z / 2);
-        auto data = alloc<float>(columns * count);
-        GPU(GP(Memset)(data, 0, sizeof(float) * columns * count));
-        auto samples = alloc<Sample>(count);
-        dispatchRange("points", count, dispatchChunk("NC_POINTS_CHUNK", count, 4096, count),
+        auto data = alloc<float>(columns * sampleCount);
+        GPU(GP(Memset)(data, 0, sizeof(float) * columns * sampleCount));
+        auto samples = alloc<Sample>(sampleCount);
+        dispatchRange("points", sampleCount, dispatchChunk("NC_POINTS_CHUNK", sampleCount, 4096, sampleCount),
             [&](int begin, int end) { points<<<(end - begin + 127) / 128, 128>>>(s, samples, data, light, begin, end); });
-        if (mode == "control") {
-            dispatchRange("control", count, dispatchChunk("NC_CONTROL_CHUNK", count, 32, count),
+        bool isControl = mode == "control" || mode == "control-sample";
+        if (isControl) {
+            dispatchRange("control", sampleCount, dispatchChunk("NC_CONTROL_CHUNK", sampleCount, 32, sampleCount),
                 [&](int begin, int end) { trace<256, 512><<<dim3(end - begin, 256 / threads), threads>>>(s, samples, data, light, begin); });
         } else {
-            dispatchRange("trace", count, dispatchChunk("NC_TRACE_CHUNK", count, 16, count),
+            dispatchRange("trace", sampleCount, dispatchChunk("NC_TRACE_CHUNK", sampleCount, 16, sampleCount),
                 [&](int begin, int end) { trace<2048, 2048><<<dim3(end - begin, 2048 / threads), threads>>>(s, samples, data, light, begin); });
         }
-        save((mode == "control" ? "data/control" : "data/train") + index + ".bin", data,
-             columns * count);
+        save(string(isControl ? "data/control" : "data/train") + (sampleMode ? "-sample" : "") + index + ".bin", data,
+             columns * sampleCount);
     } else
         return 1;
 }
