@@ -1,0 +1,69 @@
+#version 450
+#extension GL_GOOGLE_include_directive: require
+layout(local_size_x=128) in;
+layout(std430,binding=0) readonly buffer Field {uint field[];};
+layout(std430,binding=1) readonly buffer Fine {uint fine[];};
+layout(std430,binding=2) buffer Moments {vec2 moments[];};
+layout(std430,binding=3) readonly buffer Probes {uint probes[];};
+layout(std430,binding=4) buffer Samples {uint samples[];};
+layout(std430,binding=5) buffer Sums {vec4 sums[];};
+layout(std430,binding=6) buffer Direct {float direct[];};
+layout(std430,binding=7) buffer Output {vec4 result[];};
+layout(push_constant) uniform Push {uint begin,end,count,mode;vec4 sun;vec4 camera[4];} pc;
+#define REFERENCE_MODE
+#define shapes samples
+#include "scattering.glsl"
+shared vec2 sh[128];
+void putSample(uint i,vec3 p,vec3 ray){
+ i*=6u;samples[i]=floatBitsToUint(p.x);samples[i+1]=floatBitsToUint(p.y);samples[i+2]=floatBitsToUint(p.z);
+ samples[i+3]=floatBitsToUint(ray.x);samples[i+4]=floatBitsToUint(ray.y);samples[i+5]=floatBitsToUint(ray.z);
+}
+void primary(uint i){
+ uint width=uint(pc.camera[0].w);float height=pc.camera[1].w;uint pixel=i/4u;
+ float x=(float(pixel%width)+.25+.5*float(i&1u)-.5*float(width))/height;
+ float y=(float(pixel/width)+.25+.5*float((i>>1)&1u)-.5*height)/height;
+ vec3 origin=pc.camera[0].xyz,ray=normalize(pc.camera[3].xyz+pc.camera[1].xyz*x+pc.camera[2].xyz*y);
+ float start=0.,end=30000.;
+ if(abs(ray.y)>1.e-7){float a=(344.-origin.y)/ray.y,b=(4040.-origin.y)/ray.y;start=max(0.,min(a,b));end=min(end,max(a,b));}
+ float alpha=0.,z=0.;uint rng=hash32(i+172735u);
+ for(int pass=0;pass<2;++pass){
+ float t=start,T=1.;uint j=0u;float target=alpha*rnd(rng)/16.;
+ while(t<end&&T>1.e-5&&j<16u){
+ float gap=(.625-sample4(origin+ray*t,false).x)*2048.;if(gap>124.){t+=gap-72.;continue;}
+ float ds=min(2.,end-t),tau=ds*extinction*rho(origin+ray*(t+.5*ds)),next=T*exp(-tau);
+ if(pass==0)z+=(T-next)*(t+.5*ds);
+ else if(tau>0.)while(j<16u&&target<1.-next){
+ float dt=clamp(log(T/max(1.e-8,1.-target))/tau,0.,1.);putSample(i*16u+j,origin+ray*(t+dt*ds),ray);
+ ++j;target=alpha*(float(j)+min(.9999,rnd(rng)))/16.;
+ }
+ t+=ds;T=next;
+ }
+ if(pass==0){alpha=1.-T;moments[i]=vec2(alpha,z);if(alpha<=1.e-6)return;}
+ // Guard a rare roundoff discrepancy between the integration and replay passes.
+ else if(j<16u){vec3 p=origin+ray*min(t,end);while(j<16u){putSample(i*16u+j,p,ray);++j;}}
+ }
+}
+void main(){
+ uint lane=gl_LocalInvocationID.x;
+ if(pc.mode==0u){uint i=pc.begin+gl_GlobalInvocationID.x;if(i<pc.end)primary(i);return;}
+ if(pc.mode==2u){
+ uint i=pc.begin+gl_GlobalInvocationID.x;if(i>=pc.end)return;
+ uint batches=uint(pc.camera[2].w);float n=float(batches*64u);vec4 a=vec4(0.),b=vec4(0.);
+ for(uint j=0;j<64u;++j){vec4 q=sums[i*64u+j];a.xy+=(q.xy+q.zw)*.5/n;a.z+=direct[i*64u+j]/64.;b.xy+=q.xy/n;}
+ for(uint j=0;j<4u;++j){vec2 m=moments[i*4u+j];a.w+=m.x/4.;b.w+=m.y/4.;}
+ result[i]=a;result[pc.count+i]=b;return;
+ }
+ uint i=pc.begin+gl_GlobalInvocationID.x/32u;uint k=lane&31u;
+ float alpha=i<pc.end?moments[i/16u].x:0.;
+ vec2 val=vec2(0.);
+ if(alpha>1.e-6){
+ uint j=i*6u;vec3 p=vec3(uintBitsToFloat(samples[j]),uintBitsToFloat(samples[j+1]),uintBitsToFloat(samples[j+2]));
+ vec3 ray=vec3(uintBitsToFloat(samples[j+3]),uintBitsToFloat(samples[j+4]),uintBitsToFloat(samples[j+5]));
+ uint batch=uint(pc.camera[2].w);
+ if(batch==0u&&k==0u)direct[i]=alpha*phase(dot(ray,pc.sun.xyz))*sunTransmission(p);
+ uint rng=hash32((i*32u+k)^hash32(batch+5989u));val=path(p,ray,rng==0u?1u:rng,4096);
+ }
+ sh[lane]=val;barrier();
+ for(uint shift=8u;shift>0u;shift>>=1){if((lane&15u)<shift)sh[lane]+=sh[lane+shift];barrier();}
+ if(k==0u&&alpha>1.e-6)sums[i]+=alpha*vec4(sh[lane],sh[lane+16u])/16.;
+}

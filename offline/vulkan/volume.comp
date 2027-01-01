@@ -1,0 +1,52 @@
+#version 450
+layout(local_size_x=128) in;
+layout(std430,binding=0) readonly buffer Puffs { float puff[]; };
+layout(std430,binding=1) writeonly buffer Result { uint result[]; };
+layout(push_constant) uniform Push { uint begin,end,count,mode; } pc;
+const int X=384,Y=128,Z=384,F=96;
+const float L=12288.;
+uint hash32(uint a){a^=a>>16;a*=0x7feb352du;a^=a>>15;a*=0x846ca68bu;return a^(a>>16);}
+uint seed(int x,int y,int z,int n){return hash32(uint((x+n*100)%n)+1301u*uint((y+n*100)%n)+312733u*uint((z+n*100)%n)+4118497u);}
+float fade(float a){return a*a*(3.-2.*a);}
+float lerp(float a,float b,float u){return (b-a)*u+a;}
+float noise3(vec3 p,int n){
+ vec3 q=p*float(n);ivec3 g=ivec3(floor(q));vec3 u=q-vec3(g);float t[4];
+ for(int i=0;i<4;++i){int b=g.y+(i&1),c=g.z+(i>>1);t[i]=lerp(float(seed(g.x,b,c,n)),float(seed(g.x+1,b,c,n)),fade(u.x));}
+ return lerp(lerp(t[0],t[1],fade(u.y)),lerp(t[2],t[3],fade(u.y)),fade(u.z))*4.656612873077393e-10-1.;
+}
+float worley(vec3 p,int n){
+ vec3 q=p*float(n);ivec3 g=ivec3(floor(q));float d=2.;
+ for(int i=g.x-1;i<=g.x+1;++i)for(int j=g.y-1;j<=g.y+1;++j)for(int k=g.z-1;k<=g.z+1;++k){
+ uint s=seed(i,j,k,n);vec3 r=vec3(i,j,k)+vec3(s&1023u,(s>>10)&1023u,(s>>20)&1023u)*.0009765625-q;
+ d=min(dot(r,r),d);}
+ return sqrt(d);
+}
+vec3 turbulence(vec3 p,int n){return vec3(noise3(p,n),noise3(p+vec3(.38,.47,.37),n),noise3(p+vec3(.55,.24,.81),n));}
+float wrap(float a){return a-L*round(a/L);}
+float density(uint idx){
+ int i=int(idx);vec3 p=(vec3(i%X,(i/X)%Y,i/(X*Y))+.5)*32.,t=p/L;
+ if(p.y<395.||p.y>3980.)return 0.;
+ vec3 q=p+turbulence(t,21)*147.+turbulence(t,45)*41.+turbulence(t,96)*15.;float d=-2000.;
+ for(uint j=0;j<pc.count;++j){
+ uint k=j*6;vec3 c=vec3(puff[k],puff[k+1],puff[k+2]),r=vec3(puff[k+3],puff[k+4],puff[k+5]);
+ float h=q.y-c.y;if(abs(h)>r.y+410.)continue;
+ vec3 s=vec3(wrap(q.x-c.x),h*r.x/r.y,wrap(q.z-c.z)*r.x/r.z);
+ float b=r.x-sqrt(dot(s,s));float blend=max(0.,1.-abs(d-b)/80.);d=max(d,b)+20.*blend*blend;
+ }
+ if(d< -420.)return 0.;
+ vec3 w=t+turbulence(t,63)*.0019+turbulence(t,128)*.00085;
+ d+=(.48-worley(w,28))*320.+(.50-worley(w,62))*191.+(.49-worley(w,132))*97.+(.50-worley(t,250))*42.;
+ d+=43.*noise3(t,26)+19.*noise3(t,58)+10.*noise3(t,127)+4.*noise3(t,282);
+ d=min(d,p.y-524.+110.*noise3(t,19)+65.*noise3(t,55)+25.*noise3(t,147));
+ d=min(d,3530.-p.y+58.*noise3(t,38)+32.*noise3(t,140));
+ return clamp(fade(clamp((d+68.)/154.,0.,1.))*(.82+.15*noise3(t,49)+.12*noise3(t,13)),0.,1.);
+}
+float detail(uint idx){
+ int i=int(idx);vec3 t=(vec3(i%F,(i/F)%F,i/(F*F))+.5)/float(F);
+ vec3 w=t+turbulence(t,7)*.029+turbulence(t,16)*.014;
+ return clamp(.55+(worley(w,6)-.52)*.83+(worley(w,13)-.52)*.56+(worley(t,27)-.52)*.24+.12*noise3(w,9)+.071*noise3(t,37),0.,1.);
+}
+void main(){
+ uint i=pc.begin+gl_GlobalInvocationID.x;if(i>=pc.end)return;
+ result[i]=uint((pc.mode==0u?density(i):detail(i))*255.+.5);
+}

@@ -1,0 +1,30 @@
+#version 450
+layout(local_size_x=128) in;
+layout(std430,binding=0) readonly buffer Field { uint field[]; };
+layout(std430,binding=1) readonly buffer Fine { uint fine[]; };
+layout(std430,binding=2) writeonly buffer Depth { float depth[]; };
+layout(push_constant) uniform Push { uint begin,end,count,mode; vec4 sun; } pc;
+int wrapi(int i,int m){return ((i%m)+m)%m;}
+float fetch8(ivec3 p,ivec3 dim,bool detail){
+ p.x=wrapi(p.x,dim.x);p.z=wrapi(p.z,dim.z);p.y=detail?wrapi(p.y,dim.y):clamp(p.y,0,dim.y-1);
+ uint i=uint((p.z*dim.y+p.y)*dim.x+p.x);
+ uint a=detail?fine[i>>2]:field[i>>2]; return float((a>>((i&3u)*8u))&255u)/255.;
+}
+float sample8(vec3 uv,ivec3 dim,bool detail){
+ vec3 p=uv*vec3(dim)-.5;ivec3 i=ivec3(floor(p));vec3 f=fract(p);
+ float a=mix(fetch8(i,dim,detail),fetch8(i+ivec3(1,0,0),dim,detail),f.x);
+ float b=mix(fetch8(i+ivec3(0,1,0),dim,detail),fetch8(i+ivec3(1,1,0),dim,detail),f.x);
+ float c=mix(fetch8(i+ivec3(0,0,1),dim,detail),fetch8(i+ivec3(1,0,1),dim,detail),f.x);
+ float d=mix(fetch8(i+ivec3(0,1,1),dim,detail),fetch8(i+ivec3(1,1,1),dim,detail),f.x);
+ return mix(mix(a,b,f.y),mix(c,d,f.y),f.z);
+}
+float rho(vec3 p){
+ vec3 uv=p/vec3(12288.,4096.,12288.);float d=sample8(uv,ivec3(384,128,384),false);
+ if(d<=.0001)return 0.;return clamp(1.4*d-.84*sample8(20.*p/12288.,ivec3(96),true),0.,1.);
+}
+void main(){
+ uint k=pc.begin+gl_GlobalInvocationID.x;if(k>=pc.end)return;int i=int(k);
+ vec3 p=(vec3(i%384,(i/384)%128,i/(384*128))+.5)*32.;float sum=0.;
+ for(float t=4.; p.y+t*pc.sun.y<4096.; t+=8.) sum+=rho(p+pc.sun.xyz*t);
+ depth[i]=sum*.072*8.;
+}

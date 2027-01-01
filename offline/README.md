@@ -224,3 +224,94 @@ node offline/reference.mjs 32 1 14
 The sample modes preserve production paths per point and write distinct
 ignored sample files. This report does not compare speed against NVIDIA
 hardware: no same-condition CUDA timing was executed.
+
+## Native Vulkan compute backend (no CUDA/ROCm dependency)
+
+The new native C++ Vulkan executable and GLSL compute shaders use only
+the Vulkan loader and system C++ runtime. They independently implement
+the upstream offline density/detail, depth, point sampling, 256/2048
+random-walk target generation, GPU reduction, and primary/illumination/
+resolve reference stages. The 194-parameter training smoke also uses
+Vulkan compute for forward, backward and AdamW. CPU host code initializes,
+normalizes and shuffles the records, and reads back the held-out loss.
+The full volume pipeline still uses the original NumPy/SciPy filtering,
+distance transform and slice extraction on the CPU; the browser renderer
+remains upstream WebGL 2. The full original 296k-point/four-sun
+training/export remains a separate optional PyTorch workflow, not a
+validated Vulkan training workload.
+
+Build under Windows with Visual Studio C++ and the Vulkan SDK:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File offline/vulkan/build.ps1
+$env:NEURAL_CLOUDS_GENERATOR = (Resolve-Path data/bin/cloud-vulkan.exe).Path
+& $env:NEURAL_CLOUDS_GENERATOR device-info
+python offline/bake.py --volumes-only
+python offline/slice.py
+# The reference ZIP has the verified SHA256 listed above.
+python offline/compare-release.py data/hip-validation/neural-clouds-assets.zip
+foreach ($sun in 0,1) {
+    & $env:NEURAL_CLOUDS_GENERATOR depth $sun
+    & $env:NEURAL_CLOUDS_GENERATOR trace-sample $sun 1024
+    & $env:NEURAL_CLOUDS_GENERATOR control-sample $sun 1024
+}
+& $env:NEURAL_CLOUDS_GENERATOR train-smoke
+node offline/reference.mjs 32 1 14
+```
+
+Sample modes preserve the full paths per point and keep the shipped GLSL
+weights unchanged. Non-sample trace/control are implemented but not
+validated at the full input count. Large reference images require
+sufficient Vulkan maxStorageBufferRange and available memory; the default
+1152-wide run was not validated. No fallback to CPU or HIP occurs for
+the native kernels. Vulkan buffer limits are checked and the executable
+fails explicitly if a required storage allocation is unsupported.
+
+### Physical Radeon 8060S results
+
+SDK 1.4.370.0, AMD physical device API 1.4.359, MSVC Release,
+five GLSL compute shaders compiled to Vulkan 1.2 SPIR-V and validated
+with spirv-val. The same upstream release v1.0.0 ZIP and dimensions
+as the HIP test were used; generated outputs were compared byte-wise.
+
+| Grid | Bytes | Exact bytes (%) | Mean absolute byte error | Maximum code difference |
+| --- | ---: | ---: | ---: | ---: |
+| cloud | 18,874,368 | 99.99751515 | 0.000024849 | 1 |
+| detail | 884,736 | 99.99615705 | 0.000038430 | 1 |
+| probes0 | 9,437,184 | 99.93107054 | 0.000689295 | 1 |
+| probes1 | 9,437,184 | 99.96651544 | 0.000334846 | 1 |
+| shape | 9,437,184 | 99.99785953 | 0.000021405 | 1 |
+| slice | 640,000 | 99.91484375 | 0.000851562 | 1 |
+
+All six full-resolution grids exceed 99.9% byte-exact parity with the
+official release; this does not mean 99.9% image quality.
+
+| Stage | Items | Vulkan synchronized wall (seconds) |
+| --- | ---: | ---: |
+| density | 18,874,368 | 0.227915 |
+| detail | 884,736 | 0.0058238 |
+| depth (sun 0) | 18,874,368 | 0.521455 |
+| depth (sun 1) | 18,874,368 | 1.50783 |
+| trace 2048 paths (sun 0, sample) | 1,024 | 2.25145 |
+| trace 2048 paths (sun 1, sample) | 1,024 | 2.24123 |
+| control 256 paths (sun 0, sample) | 1,024 | 0.396547 |
+| control 256 paths (sun 1, sample) | 1,024 | 0.411309 |
+
+Reference 32 × 18, shot 14, 2,048 paths/pixel, generated grids:
+9.219 seconds end-to-end (illumination 8.97784 s); all 576 pixels finite
+and 260 had alpha > 0.5. HIP prior run with separately regenerated
+grids, same shot, resolution, paths and chunk size 128: 27.991 seconds
+end-to-end (3.04× timing ratio in this single run, not an NVIDIA/CUDA
+comparison or representative full-resolution benchmark). Density/depth
+chunk sizes differ from the earlier HIP measurements.
+
+Vulkan native small 12→8→8→2 MLP: 2,048 records from two suns,
+1,638 train/410 holdout, 40 epochs, 194 parameters. Held-out two-channel
+MAE 0.539409 → 0.134090; training dispatches and evaluation took
+0.0615171 s synchronized wall (excludes host preparation and pipeline
+creation). The smoke is not the original training experiment, nor a
+comparison to HIP's different random initialization. The original
+weights remain unchanged.
+
+No same-condition RTX/CUDA timing was run. All data/model outputs,
+SPIR-V and binaries remain ignored.

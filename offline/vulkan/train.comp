@@ -1,0 +1,32 @@
+#version 450
+layout(local_size_x=128) in;
+layout(std430,binding=0) readonly buffer Records {float records[];};
+layout(std430,binding=1) buffer Weights {float weights[];};
+layout(std430,binding=2) buffer Grad {float grad[];};
+layout(std430,binding=3) buffer First {float m[];};
+layout(std430,binding=4) buffer Second {float v[];};
+layout(std430,binding=5) buffer Evaluate {float errors[];};
+layout(push_constant) uniform Push {uint begin,end,count,mode;vec4 opt;vec4 reserved[4];} pc;
+void forward(uint sampleID,out float a[8],out float b[8],out float y[2]){
+ uint idx=sampleID*14u;
+ for(uint i=0;i<8;++i){float s=weights[96u+i];for(uint j=0;j<12;++j)s+=weights[i*12u+j]*records[idx+j];a[i]=max(0.,s);}
+ for(uint i=0;i<8;++i){float s=weights[168u+i];for(uint j=0;j<8;++j)s+=weights[104u+i*8u+j]*a[j];b[i]=max(0.,s);}
+ for(uint i=0;i<2;++i){float s=weights[192u+i];for(uint j=0;j<8;++j)s+=weights[176u+i*8u+j]*b[j];y[i]=s;}
+}
+void main(){
+ uint i=pc.begin+gl_GlobalInvocationID.x;if(i>=pc.end)return;
+ if(pc.mode==1u){
+  uint p=i;if(p>=194u)return;float g=0.;for(uint k=0;k<pc.count;++k)g+=grad[k*194u+p];g/=float(pc.count);
+  m[p]=.9*m[p]+.1*g;v[p]=.999*v[p]+.001*g*g;
+  weights[p]=weights[p]*(1.-pc.opt.x*1.e-5)-pc.opt.x*(m[p]/(1.-pc.opt.y))/(sqrt(v[p]/(1.-pc.opt.z))+1.e-8);return;
+ }
+ float a[8],b[8],y[2];uint sampleID=i+uint(pc.opt.w);forward(sampleID,a,b,y);uint idx=sampleID*14u;
+ if(pc.mode==2u){float x=max(0.,y[0]),z=max(0.,y[1]);errors[i]=(abs(x*x-records[idx+12])+abs(z*z-records[idx+13]))*.5;return;}
+ float dy[2];dy[0]=2.*(y[0]-sqrt(max(0.,records[idx+12])));dy[1]=4.*(y[1]-sqrt(max(0.,records[idx+13])));
+ float da[8],db[8];uint off=i*194u;
+ for(uint j=0;j<8;++j){float s=0.;for(uint o=0;o<2;++o)s+=weights[176u+o*8u+j]*dy[o];db[j]=b[j]>0.?s:0.;}
+ for(uint j=0;j<8;++j){float s=0.;for(uint o=0;o<8;++o)s+=weights[104u+o*8u+j]*db[o];da[j]=a[j]>0.?s:0.;}
+ for(uint o=0;o<8;++o){for(uint j=0;j<12;++j)grad[off+o*12u+j]=da[o]*records[idx+j];grad[off+96u+o]=da[o];}
+ for(uint o=0;o<8;++o){for(uint j=0;j<8;++j)grad[off+104u+o*8u+j]=db[o]*a[j];grad[off+168u+o]=db[o];}
+ for(uint o=0;o<2;++o){for(uint j=0;j<8;++j)grad[off+176u+o*8u+j]=dy[o]*b[j];grad[off+192u+o]=dy[o];}
+}

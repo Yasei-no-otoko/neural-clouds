@@ -1,0 +1,39 @@
+#version 450
+#extension GL_GOOGLE_include_directive: require
+layout(local_size_x=128) in;
+layout(std430,binding=0) readonly buffer Field {uint field[];};
+layout(std430,binding=1) readonly buffer Fine {uint fine[];};
+layout(std430,binding=2) readonly buffer Depth {float depth[];};
+layout(std430,binding=3) readonly buffer Probes {uint probes[];};
+layout(std430,binding=4) readonly buffer Shapes {uint shapes[];};
+layout(std430,binding=5) buffer Samples {float samples[];};
+layout(std430,binding=6) buffer Records {float records[];};
+layout(std430,binding=7) buffer Partial {vec2 partial[];};
+layout(push_constant) uniform Push {uint begin,end,count,mode;vec4 sun;vec4 camera[4];} pc;
+#include "scattering.glsl"
+shared vec2 sh[128];
+void point(uint i){
+ uint rng=hash32(i+1043u+uint(pc.sun.w)*74000u)|1u;vec3 p;float r;
+ do {float a=rnd(rng),b=rnd(rng),c=rnd(rng);p=vec3(a*L,b*H,c*L);r=rho(p);}while(r<.012||(r>.59&&rnd(rng)<.76));
+ float m=rnd(rng),mu=i%3u==0u?1.-m*m:2.*m-1.;vec3 ray=turn(pc.sun.xyz,mu,rnd(rng)*6.2831853);
+ uint j=i*6u;samples[j]=p.x;samples[j+1]=p.y;samples[j+2]=p.z;samples[j+3]=ray.x;samples[j+4]=ray.y;samples[j+5]=ray.z;
+ vec4 a=sample4(p,false);float tail=sample4(p+pc.sun.xyz*420.,false).y,tau=tail*tail*36.;
+ for(int k=0;k<5;++k){float t0=420.*k*k/25.,t1=420.*(k+1)*(k+1)/25.;float u=rnd(rng);
+ float pa=rho(p+pc.sun.xyz*mix(t0,t1,u)),pb=rho(p+pc.sun.xyz*mix(t0,t1,1.-u));tau+=.5*(pa+pb)*(t1-t0)*extinction;}
+ uint f=i*14u;records[f]=1./(1.+tau);records[f+1]=a.z;records[f+2]=a.w;records[f+3]=clamp((a.x-.59)*4.,0.,1.);
+ records[f+4]=r;records[f+5]=p.y/H;records[f+6]=sqrt(max(0.,1.-mu)*.5);records[f+7]=pc.sun.y;
+ vec4 shape=sample4(p,true);vec3 n=shape.xyz-.5;records[f+8]=dot(n,pc.sun.xyz);records[f+9]=dot(n,ray);records[f+10]=n.y;records[f+11]=shape.w;
+}
+void main(){
+ uint lane=gl_LocalInvocationID.x;
+ if(pc.mode==0u){uint i=pc.begin+gl_GlobalInvocationID.x;if(i<pc.end)point(i);return;}
+ if(pc.mode==2u){uint i=pc.begin+gl_GlobalInvocationID.x;if(i>=pc.end)return;vec2 sum=vec2(0.);
+ for(uint j=0;j<pc.count/128u;++j)sum+=partial[i*(pc.count/128u)+j];
+ records[i*14u+12u]=sum.x/float(pc.count);records[i*14u+13u]=sum.y/float(pc.count);return;}
+ uint i=pc.begin+gl_WorkGroupID.x;if(i>=pc.end)return;
+ uint j=i*6u;vec3 p=vec3(samples[j],samples[j+1],samples[j+2]),ray=vec3(samples[j+3],samples[j+4],samples[j+5]);
+ uint idx=(i+74000u*uint(pc.sun.w))*pc.count+gl_WorkGroupID.y*128u+lane,rng=hash32(idx+481121u);
+ sh[lane]=path(p,ray,rng==0u?1u:rng,pc.count==256u?512:2048);barrier();
+ for(uint d=64u;d>0u;d>>=1){if(lane<d)sh[lane]+=sh[lane+d];barrier();}
+ if(lane==0u)partial[i*(pc.count/128u)+gl_WorkGroupID.y]=sh[0];
+}
