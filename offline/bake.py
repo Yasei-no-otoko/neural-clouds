@@ -14,7 +14,15 @@ parser.add_argument(
     action="store_true",
     help="Build only the runtime textures, skipping training and validation paths.",
 )
+parser.add_argument("--puffs", type=Path, help="Existing float32 (N,6) ellipsoid parameters, preserving the original noise kernel.")
+parser.add_argument("--reuse-density", action="store_true", help="Reuse a previously support-filtered cloud/detail pair.")
+parser.add_argument("--trace-points", type=int, default=74000, help="Records per chosen sun, 1..74000.")
+parser.add_argument("--sun", type=int, action="append", choices=range(4), help="Optional selected sun(s).")
+parser.add_argument("--skip-control", action="store_true", help="Only generate full-path teachers, not the 256-path control.")
 args = parser.parse_args()
+if not (1 <= args.trace_points <= 74000):
+    parser.error("--trace-points must be 1..74000")
+
 
 root = Path("data")
 volumes = root / "volumes"
@@ -115,17 +123,28 @@ puffs.extend(
         [6590, 2880, 4680, 310, 348, 345],
     ]
 )
-np.asarray(puffs, np.float32).tofile(root / "puffs.bin")
-subprocess.run([generator, "density"], check=True)
+if args.puffs is not None:
+    custom = np.fromfile(args.puffs, np.float32)
+    if not custom.size or custom.size % 6 or not np.isfinite(custom).all():
+        raise ValueError("Invalid custom puffs")
+    custom = custom.reshape(-1, 6)
+    if np.any(custom[:, 3:] <= 0):
+        raise ValueError("Puff radii must be positive")
+    puffs = custom
+if not args.reuse_density:
+    np.asarray(puffs, np.float32).tofile(root / "puffs.bin")
+    subprocess.run([generator, "density"], check=True)
+
 shape = (384, 128, 384)  # z, altitude, x
 rho = np.fromfile(volumes / "cloud.bin", np.uint8).reshape(shape)
 # Remove small unsupported fragments before computing any of the light
 # fields. A 64 m Gaussian radius spans two grid cells and wraps across seams.
-support = gaussian_filter(rho.astype(np.float32), 2.0, mode=("wrap", "nearest", "wrap"))
-weight = np.clip((support - 18.0) / 51.0, 0, 1)
-rho = np.rint(rho * weight * weight * (3 - 2 * weight)).astype(np.uint8)
-rho.tofile(volumes / "cloud.bin")
-del support, weight
+if not args.reuse_density:
+    support = gaussian_filter(rho.astype(np.float32), 2.0, mode=("wrap", "nearest", "wrap"))
+    weight = np.clip((support - 18.0) / 51.0, 0, 1)
+    rho = np.rint(rho * weight * weight * (3 - 2 * weight)).astype(np.uint8)
+    rho.tofile(volumes / "cloud.bin")
+    del support, weight
 # Distance to occupied blocks, periodic across the two horizontal boundaries.
 occupied = rho.reshape(192, 2, 64, 2, 192, 2).max((1, 3, 5)) > 0
 pad = 20
@@ -154,7 +173,7 @@ shape_info = np.stack([0.5 + nx, 0.5 + ny, 0.5 + nz, cover], axis=-1)
 shape_info[dist < -180] = 0
 np.rint(255 * shape_info.clip(0, 1)).astype(np.uint8).tofile(volumes / "shape.bin")
 
-for i in range(2 if args.volumes_only else 4):
+for i in (args.sun if args.sun is not None else range(2 if args.volumes_only else 4)):
     subprocess.run([generator, "depth", str(i)], check=True)
     # Direct-light visibility is blurred at two scales to give the net context
     # about adjacent lit regions. No multi-bounce radiance is stored here.
@@ -180,5 +199,9 @@ for i in range(2 if args.volumes_only else 4):
     output = volumes if i < 2 else root
     np.rint(255 * aux.clip(0, 1)).astype(np.uint8).tofile(output / f"probes{i}.bin")
     if not args.volumes_only:
-        subprocess.run([generator, "trace", str(i)], check=True)
-        subprocess.run([generator, "control", str(i)], check=True)
+        suffix = ["-sample", str(args.trace_points)] if args.trace_points != 74000 else []
+        cmd = ["trace-sample", str(i), suffix[1]] if suffix else ["trace", str(i)]
+        subprocess.run([generator, *cmd], check=True)
+        if not args.skip_control:
+            cmd[0] = "control-sample" if suffix else "control"
+            subprocess.run([generator, *cmd], check=True)

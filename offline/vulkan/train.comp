@@ -6,6 +6,7 @@ layout(std430,binding=2) buffer Grad {float grad[];};
 layout(std430,binding=3) buffer First {float m[];};
 layout(std430,binding=4) buffer Second {float v[];};
 layout(std430,binding=5) buffer Evaluate {float errors[];};
+layout(std430,binding=6) readonly buffer Orders {uint orders[];};
 layout(push_constant) uniform Push {uint begin,end,count,mode;vec4 opt;vec4 reserved[4];} pc;
 void forward(uint sampleID,out float a[8],out float b[8],out float y[2]){
  uint idx=sampleID*14u;
@@ -20,7 +21,7 @@ void main(){
   m[p]=.9*m[p]+.1*g;v[p]=.999*v[p]+.001*g*g;
   weights[p]=weights[p]*(1.-pc.opt.x*1.e-5)-pc.opt.x*(m[p]/(1.-pc.opt.y))/(sqrt(v[p]/(1.-pc.opt.z))+1.e-8);return;
  }
- float a[8],b[8],y[2];uint sampleID=i+uint(pc.opt.w);forward(sampleID,a,b,y);uint idx=sampleID*14u;
+ float a[8],b[8],y[2];uint sampleID=i+uint(pc.opt.w);if(pc.mode==0u&&pc.reserved[0].y!=0.)sampleID=orders[uint(pc.reserved[0].x)+sampleID];forward(sampleID,a,b,y);uint idx=sampleID*14u;
  if(pc.mode==2u){float x=max(0.,y[0]),z=max(0.,y[1]);errors[i]=(abs(x*x-records[idx+12])+abs(z*z-records[idx+13]))*.5;return;}
  float dy[2];dy[0]=2.*(y[0]-sqrt(max(0.,records[idx+12])));dy[1]=4.*(y[1]-sqrt(max(0.,records[idx+13])));
  float da[8],db[8];uint off=i*194u;

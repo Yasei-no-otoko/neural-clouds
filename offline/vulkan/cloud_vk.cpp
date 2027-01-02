@@ -27,7 +27,7 @@ template<class T> void write(const string& p,const T* d,size_t n){
 struct Context {
  VkInstance instance{}; VkPhysicalDevice physical{}; VkDevice device{}; VkQueue queue{}; VkCommandPool pool{};
  VkDescriptorSetLayout setLayout{}; VkPipelineLayout layout{}; VkDescriptorPool descPool{}; VkDescriptorSet set{}; VkCommandBuffer cmd{}; VkFence fence{};
- VkPhysicalDeviceProperties prop{}; VkPhysicalDeviceMemoryProperties mem{}; uint32_t family{};
+ VkPhysicalDeviceProperties prop{}; VkPhysicalDeviceMemoryProperties mem{}; uint32_t family{},timestampBits{};
  Context(){
   VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO}; app.pApplicationName="Neural Clouds";app.apiVersion=VK_API_VERSION_1_2;
   VkInstanceCreateInfo ic{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};ic.pApplicationInfo=&app;VKCHECK(vkCreateInstance(&ic,nullptr,&instance));
@@ -38,7 +38,7 @@ struct Context {
   if(!physical)throw runtime_error("No hardware Vulkan device; CPU fallback disabled");
   vkGetPhysicalDeviceProperties(physical,&prop);vkGetPhysicalDeviceMemoryProperties(physical,&mem);
   uint32_t qn=0;vkGetPhysicalDeviceQueueFamilyProperties(physical,&qn,nullptr);vector<VkQueueFamilyProperties> qp(qn);vkGetPhysicalDeviceQueueFamilyProperties(physical,&qn,qp.data());
-  for(;family<qn;++family)if(qp[family].queueFlags&VK_QUEUE_COMPUTE_BIT)break;if(family==qn)throw runtime_error("No compute queue");
+  for(;family<qn;++family)if(qp[family].queueFlags&VK_QUEUE_COMPUTE_BIT)break;if(family==qn)throw runtime_error("No compute queue");timestampBits=qp[family].timestampValidBits;
   float priority=1;VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};qi.queueFamilyIndex=family;qi.queueCount=1;qi.pQueuePriorities=&priority;
   VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; dc.queueCreateInfoCount=1;dc.pQueueCreateInfos=&qi; VKCHECK(vkCreateDevice(physical,&dc,nullptr,&device));vkGetDeviceQueue(device,family,0,&queue);
   VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};pi.queueFamilyIndex=family;pi.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;VKCHECK(vkCreateCommandPool(device,&pi,nullptr,&pool));
@@ -77,6 +77,19 @@ struct Context {
   vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,p.pipeline);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,&set,0,nullptr);vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,bytes,push);vkCmdDispatch(cmd,groups,groupsY,1);
   VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};b.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_HOST_READ_BIT;vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_HOST_BIT,0,1,&b,0,nullptr,0,nullptr);VKCHECK(vkEndCommandBuffer(cmd));
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;VKCHECK(vkQueueSubmit(queue,1,&submit,fence));VKCHECK(vkWaitForFences(device,1,&fence,VK_TRUE,UINT64_MAX));
+ }
+ double trainStep(Pipeline& p,const void* gradPush,const void* adamPush,uint32_t bytes,uint32_t groups,VkQueryPool queries){
+  VKCHECK(vkResetFences(device,1,&fence));VKCHECK(vkResetCommandBuffer(cmd,0));VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;VKCHECK(vkBeginCommandBuffer(cmd,&begin));
+  if(queries){vkCmdResetQueryPool(cmd,queries,0,2);vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,queries,0);}
+  vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,p.pipeline);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,&set,0,nullptr);
+  vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,bytes,gradPush);vkCmdDispatch(cmd,groups,1,1);
+  VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};b.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&b,0,nullptr,0,nullptr);
+  vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,bytes,adamPush);vkCmdDispatch(cmd,2,1,1);
+  if(queries)vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,queries,1);
+  b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_HOST_READ_BIT;vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_HOST_BIT,0,1,&b,0,nullptr,0,nullptr);VKCHECK(vkEndCommandBuffer(cmd));
+  VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;VKCHECK(vkQueueSubmit(queue,1,&submit,fence));VKCHECK(vkWaitForFences(device,1,&fence,VK_TRUE,UINT64_MAX));
+  if(!queries)return -1.;uint64_t ts[2];VKCHECK(vkGetQueryPoolResults(device,queries,0,2,sizeof(ts),ts,8,VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WAIT_BIT));
+  uint64_t dt=ts[1]-ts[0];if(timestampBits<64)dt&=(uint64_t(1)<<timestampBits)-1;return dt*prop.limits.timestampPeriod*1e-9;
  }
 };
 struct Push {uint32_t begin,end,count,mode;float sun[4];float camera[16];};
@@ -142,6 +155,30 @@ int main(int argc,char**argv){try{
   double after=eval();cout<<"Vulkan MLP 194 parameters; train "<<nt<<" holdout "<<nv<<" epochs "<<epochs<<"; holdout MAE "<<before<<" -> "<<after<<"; synchronized wall "<<chrono::duration<double>(chrono::steady_clock::now()-start).count()<<" s"<<endl;
   if(!(after<before))throw runtime_error("learning smoke did not improve");
   write("data/vulkan-smoke-weights.bin",(float*)weights.ptr,194);
+ }else if(mode=="train-custom"&&argc==10){
+  // Normalized float32 records, common initialization, precomputed per-epoch
+  // permutation. All backend comparisons use exactly these binary inputs.
+  auto setupStart=chrono::steady_clock::now();
+  auto input=read<float>(argv[2]),init=read<float>(argv[3]);auto order=read<uint32_t>(argv[4]);
+  uint32_t nt=stoul(argv[5]),nv=stoul(argv[6]),epochs=stoul(argv[7]),batchSize=stoul(argv[8]);string output=argv[9];
+  if(!nt||!nv||!epochs||!batchSize||epochs>120||batchSize>8192||nt>296000||nv>296000||uint64_t(nt)*epochs>=16777216||input.size()!=uint64_t(nt+nv)*14||init.size()!=194||order.size()!=uint64_t(nt)*epochs)throw runtime_error("invalid train-custom sizes");
+  if(filesystem::exists(output))throw runtime_error("refusing output overwrite");
+  for(float x:input)if(!isfinite(x))throw runtime_error("nonfinite input");for(float x:init)if(!isfinite(x))throw runtime_error("nonfinite initial weight");for(uint32_t x:order)if(x>=nt)throw runtime_error("invalid training permutation");
+  Context::Buffer data(c,input.size()*4ull),weights(c,194*4),grad(c,batchSize*194ull*4),m(c,194*4),v(c,194*4),errors(c,nv*4ull),orders(c,order.size()*4ull);
+  data.load(input);weights.load(init);orders.load(order);bs={&data,&weights,&grad,&m,&v,&errors,&orders,&dummy};c.bind(bs);Context::Pipeline p(c,shader+"train.spv");
+  VkQueryPool query{};if(c.timestampBits){VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};qi.queryType=VK_QUERY_TYPE_TIMESTAMP;qi.queryCount=2;VKCHECK(vkCreateQueryPool(c.device,&qi,nullptr,&query));}
+  double setup=chrono::duration<double>(chrono::steady_clock::now()-setupStart).count();uint32_t iteration=0;float lr=.008f;double gpu=0.;
+  auto start=chrono::steady_clock::now();
+  for(uint32_t epoch=0;epoch<epochs;++epoch){
+   if(epoch==70||epoch==98||epoch==112)lr*=.35f;
+   for(uint32_t off=0;off<nt;off+=batchSize){uint32_t n=min(batchSize,nt-off);Push g{},a{};g.mode=0;g.end=n;g.sun[3]=float(off);g.camera[0]=float(epoch*nt);g.camera[1]=1.f;
+    ++iteration;a.mode=1;a.end=194;a.count=n;a.sun[0]=lr;a.sun[1]=powf(.9f,float(iteration));a.sun[2]=powf(.999f,float(iteration));
+    double t=c.trainStep(p,&g,&a,sizeof(Push),(n+127)/128,query);if(t>=0)gpu+=t;
+   }
+  }
+  double wall=chrono::duration<double>(chrono::steady_clock::now()-start).count();if(query)vkDestroyQueryPool(c.device,query,nullptr);
+  auto w=(float*)weights.ptr;for(int k=0;k<194;++k)if(!isfinite(w[k]))throw runtime_error("nonfinite learned weights");write(output,w,194);
+  cout<<"TRAIN_CUSTOM {\"train\":"<<nt<<",\"holdout\":"<<nv<<",\"epochs\":"<<epochs<<",\"batch_size\":"<<batchSize<<",\"updates\":"<<iteration<<",\"setup_seconds\":"<<setup<<",\"training_wall_seconds\":"<<wall<<",\"gpu_timestamp_seconds\":"<<(c.timestampBits?gpu:-1.)<<"}"<<endl;
  }else if(mode=="render"&&argc==21){
   string filename=argv[2];uint32_t w=stoul(argv[3]),h=stoul(argv[4]),batches=stoul(argv[5]);
   if(!w||!h||w>4096||h>2160||!batches)throw runtime_error("invalid render size");
