@@ -1,5 +1,32 @@
 # Neural Clouds
 
+## CUDA-free GPU computing with native Vulkan
+
+**This fork runs the offline cloud generation, Monte Carlo path tracing and neural multiple-scattering training on Vulkan — without an NVIDIA GPU, CUDA toolkit, or HIP/ROCm runtime in the native C++/GLSL backend.** Browser playback uses WebGL 2.
+
+- **Native Vulkan:** [AMD Radeon port and build instructions](https://github.com/Yasei-no-otoko/neural-clouds/tree/rocm-radeon-8060s), including density/detail/depth grids, path tracing, and a 194-parameter neural network trainer. The native executable uses the Vulkan loader; the surrounding data preparation can use Python.
+- **Custom cloud training:** [source and reproducible benchmark](https://github.com/Yasei-no-otoko/neural-clouds/tree/original-cloud-training) · [custom cloud guide](https://github.com/Yasei-no-otoko/neural-clouds/blob/original-cloud-training/offline/README_CUSTOM_CLOUD.md). Generate your own cloud shape, trace Monte Carlo training targets, train and export the learned network using Vulkan.
+- **Optional alternatives:** HIP/ROCm is a separate reference and comparison backend; the original NVIDIA CUDA implementation remains available for upstream compatibility. Neither is required by the native Vulkan backend.
+
+### Measured on an AMD Radeon 8060S integrated GPU
+
+Ryzen AI Max+ 395 / MS-S1 Max, Windows, Vulkan API 1.4.367. Same 194-parameter network, 28,672 training points, 4,096 held-out points, 120 epochs (1,680 updates), initial weights and sample order. Synchronized training wall-clock medians from three actual runs per backend:
+
+| Backend | Training time | Held-out two-channel MAE |
+| --- | ---: | ---: |
+| **Native Vulkan (C++/GLSL)** | **0.789 s** | **0.113437** |
+| Optional HIP / ROCm PyTorch reference | 3.359 s | 0.114975 |
+
+**4.26× faster synchronized training** than the optional HIP/PyTorch implementation on this workload. Full Monte Carlo teacher-data generation took **107.692 s separately** (67.1 million paths, starting with the previously baked density). These measurements are not an NVIDIA/CUDA speed comparison or the upstream full training workload; see the [measurement details and caveats](https://github.com/Yasei-no-otoko/neural-clouds/blob/original-cloud-training/offline/README_CUSTOM_CLOUD.md#measured-original-cloud-workload-radeon-8060s-windows).
+
+This public fork provides the generic implementation; the custom cloud scene, generated data, learned weights and demo video remain private. Upstream [Neural Clouds](https://github.com/kylemcdonald/neural-clouds), MIT license, and credits are retained.
+
+---
+
+## Original upstream README
+
+The following documentation describes the original project by Kyle McDonald, including the upstream demo, release assets and CUDA workflow.
+
 **[Fly through the clouds](https://kylemcdonald.github.io/neural-clouds/)** · [How it works](https://kylemcdonald.github.io/neural-clouds/process/) · [Compare with path tracing](https://kylemcdonald.github.io/neural-clouds/compare/)
 
 Fly through cumulus clouds in WebGL 2 and see how a **194-parameter neural
